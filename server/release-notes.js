@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.9.2',
+    date: '2026-11-30',
+    notes: [
+      'Events: space/booth cost can now be $0 — it was being rejected as a missing value. Expenses can now also be added to an event after it\'s ended, from its row in past-events history (the gear icon), not just while it\'s a draft or the live open event.',
+    ],
+  },
+  {
     version: '2.9.1',
     date: '2026-11-22',
     notes: [

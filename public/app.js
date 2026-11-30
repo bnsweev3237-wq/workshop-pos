@@ -1774,7 +1774,7 @@ function renderEventHistory() {
     const revenue = evSalesList.reduce((s, x) => s + num(x.total), 0);
     const totalCost = num(ev.cost) + num(ev.expensesTotal || 0);
     const row = document.createElement('div'); row.className = 'ev-row';
-    row.innerHTML = `<div class="ev-top"><b></b><span class="ev-net"></span></div><div class="ev-meta"></div><button class="ev-view-btn"></button><button class="ev-view-btn ev-clone">Clone as new draft</button><button class="ev-del">Delete</button><div class="ev-sales" hidden></div>`;
+    row.innerHTML = `<div class="ev-top"><b></b><span class="ev-net"></span></div><div class="ev-meta"></div><button class="ev-view-btn"></button><button class="icon-btn gear ev-edit" title="Edit / add an expense">⚙</button><button class="ev-view-btn ev-clone">Clone as new draft</button><button class="ev-del">Delete</button><div class="ev-sales" hidden></div>`;
     row.querySelector('.ev-top b').textContent = ev.name || 'Event';
     const netEl = row.querySelector('.ev-net'); const net = revenue - totalCost;
     netEl.textContent = (net >= 0 ? '+' : '−') + money(Math.abs(net)); netEl.classList.add(net >= 0 ? 'pos' : 'neg');
@@ -1783,6 +1783,12 @@ function renderEventHistory() {
     viewBtn.hidden = evSalesList.length === 0; viewBtn.textContent = `View sales (${evSalesList.length})`;
     let built = false;
     viewBtn.onclick = () => { salesBox.hidden = !salesBox.hidden; viewBtn.textContent = (salesBox.hidden ? 'View' : 'Hide') + ` sales (${evSalesList.length})`; if (!salesBox.hidden && !built) { built = true; evSalesList.forEach(s => salesBox.appendChild(buildSaleReceipt(s))); } };
+    // Reopens the same event form past events use while upcoming/live — mainly for adding an
+    // expense discovered after the fact (a late invoice, a receipt that showed up later); the
+    // event's own name/dates/cost stay editable too, same as any other edit. fillEventForm
+    // already carries the 'ended' status straight through unchanged on save (see evWhen there),
+    // so this can't accidentally reopen the event.
+    row.querySelector('.ev-edit').onclick = () => { fillEventForm(ev); $('eventForm').hidden = false; };
     row.querySelector('.ev-clone').onclick = () => cloneEvent(ev);
     row.querySelector('.ev-del').onclick = async () => { if (!await askConfirm(`Delete “${ev.name || 'Event'}” from history?`, 'Delete event')) return; await api('DELETE', '/api/events/' + ev.id); await loadEvents(); };
     box.appendChild(row);
@@ -1837,12 +1843,15 @@ function fillEventForm(ev) {
   $('evPriceAdjustPct').value = ev?.priceAdjustPct ?? '';
   $('evTaxIncludedCash').checked = !!ev?.taxIncludedCash; $('evTaxIncludedOther').checked = !!ev?.taxIncludedOther;
   const isOpenEvent = !!ev && ev.status === 'open';
+  const isEndedEvent = !!ev && ev.status === 'ended';
   $('evEnd').hidden = !isOpenEvent;
-  // Editing the open event has nothing to choose — it's already live. A brand-new event
-  // defaults to starting now (the old one-click behavior); a draft being edited defaults to
-  // staying a draft, so re-saving it doesn't accidentally start it.
+  // Editing an open or already-ended event has nothing to choose — it's already live, or
+  // already over — so there's no open/draft toggle to show; evWhen just carries its current
+  // status through unchanged on save (see the save handler). A brand-new event defaults to
+  // starting now (the old one-click behavior); a draft being edited defaults to staying a
+  // draft, so re-saving it doesn't accidentally start it.
   evWhen = ev ? ev.status : (openEvent() ? 'draft' : 'open');
-  $('evWhenSeg').hidden = isOpenEvent;
+  $('evWhenSeg').hidden = isOpenEvent || isEndedEvent;
   renderEvWhenSeg();
   loadEventFormExtras(ev).catch(() => {});
 }
@@ -2021,7 +2030,7 @@ $('eventSetupLink').onclick = () => { fillEventForm(null); $('eventForm').hidden
 $('eventGear').onclick = () => { fillEventForm(openEvent()); $('eventForm').hidden = !$('eventForm').hidden; };
 $('evClose').onclick = () => { $('eventForm').hidden = true; };
 $('evSave').onclick = async () => {
-  if (!$('evStart').value || num($('evDays').value) < 1 || num($('evCost').value) <= 0) { toast('Add a start date, number of days, and space cost'); return; }
+  if (!$('evStart').value || num($('evDays').value) < 1 || num($('evCost').value) < 0) { toast('Add a start date and number of days (space cost can be $0)'); return; }
   const existing = editingEventId ? events.find(e => e.id === editingEventId) : null;
   const status = (existing && existing.status === 'open') ? 'open' : evWhen;
   let saved;
@@ -3929,7 +3938,7 @@ const HELP_SECTIONS = [
   { title: 'Custom Orders', body: 'Made-to-order or custom pieces tracked from request to pickup (or shipment), separate from the regular catalog and event inventory. Its "Check out this order" button loads the order onto the Sell page ticket to ring up the actual sale.' },
   { title: 'Consignment', body: 'Inventory placed with a shop or gallery, picked from your regular item catalog — sending it to a partner comes out of that item’s stock right away, same as a sale (admin/manager only). Its price is imported from the item automatically but can be changed per send. "Sent" and "Sold" are editable right in each partner’s table — update them directly for a rotation or a batch of sales, no per-item screen needed. Each partner, and a running total across all of them at the top of the tab, shows how much you’re owed so far (sold × price, after commission) and the cost/retail value of what’s still on their shelf. Removing an entry adds whatever’s still unsold back to your stock. May not be included on every plan.' },
   { title: 'Sell', body: 'Ring up sales, tag them to an open event, and optionally email a receipt — add a customer’s email at checkout and they’ll also get a one-click link to opt into hearing about future fairs, added to your mailing list. Works offline too: a sale made with no connection queues up and syncs once you’re back online.' },
-  { title: 'Events', body: 'Set up an event (space cost, dates, tax rates, item scope, a price adjustment) to track break-even live. Add expenses beyond the space cost, and charity-giving rules, from the event’s own edit panel. Draft events can be cloned for a recurring market.' },
+  { title: 'Events', body: 'Set up an event (space cost — $0 is fine, dates, tax rates, item scope, a price adjustment) to track break-even live. Add expenses beyond the space cost, and charity-giving rules, from the event’s own edit panel — the gear icon, available whether the event is upcoming, live, or already in its past-events history, so an expense can be added before, during, or after. Draft events can be cloned for a recurring market.' },
   { title: 'Reports', body: 'Revenue, profit, and tax over a date range; cost/profit by item and by salesperson; every event’s "true profit" and a trend of it over time; inventory value; voids and returns; and your mailing-list signups, exportable as a CSV.' },
   { title: 'Settings', body: 'Admin-only: accounts and roles, branding, email alerts (used for receipt emails and the low-stock digest), card processors, tax presets, backups, and license status. On the hosted platform, a "Billing" card also appears here once subscription payment is set up, for managing your own plan.' },
 ];

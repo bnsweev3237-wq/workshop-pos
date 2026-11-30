@@ -262,6 +262,13 @@ quantities, charity rules, tax rate, and state carry over into a new draft, so a
 market doesn't have to be rebuilt from scratch each time. The clone always lands as a draft
 regardless of the source event's own status.
 
+Space/booth cost can be left at $0 — some events (an online sale, a friend's shop letting you
+set up for free) genuinely have none, and that's not treated as a missing value. Expenses
+beyond the space cost (travel, supplies, a booth fee paid separately) can be added from the same
+gear-icon edit panel at any point: while it's still a draft, while it's the live open event (the
+gear next to the break-even bar), or afterward from its row in the past-events history — nothing
+about adding one depends on the event's current status.
+
 ## Packing lists and price tags
 
 From an event's item picker: "Print packing list" gives a plain list of exactly what to bring
