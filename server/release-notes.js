@@ -15,6 +15,27 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.9.2',
+    date: '2026-11-30',
+    notes: [
+      'Events: space/booth cost can now be $0 — it was being rejected as a missing value. Expenses can now also be added to an event after it\'s ended, from its row in past-events history (the gear icon), not just while it\'s a draft or the live open event.',
+    ],
+  },
+  {
+    version: '2.9.1',
+    date: '2026-11-22',
+    notes: [
+      'Fixed the version number in the footer and the "What\'s new" release notes never loading on the desktop app / self-hosted install — the endpoint they came from was only ever mounted in hosted multi-tenant mode.',
+    ],
+  },
+  {
+    version: '2.9.0',
+    date: '2026-11-22',
+    notes: [
+      'Hosted platform: groundwork for self-serve subscription billing via Stripe — completely inert until a Stripe account is actually connected (set CRAFTIUM_STRIPE_SECRET_KEY and friends). Once it is, a tenant\'s admin can subscribe to a paid plan or manage an existing one (update a card, switch plans, cancel) straight from Settings, and a tenant\'s plan stays in sync with its subscription automatically.',
+    ],
+  },
+  {
     version: '2.8.0',
     date: '2026-11-21',
     notes: [
