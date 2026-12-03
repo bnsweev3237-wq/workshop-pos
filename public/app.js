@@ -375,7 +375,10 @@ function attachSuggest(input, getOptions) {
     if (!opts.length) { close(); return; }
     if (!box) { box = document.createElement('div'); box.className = 'suggest-list'; document.body.appendChild(box); }
     box.innerHTML = opts.map((name) => `<div class="opt">${esc(name)}</div>`).join('');
-    [...box.children].forEach((el, i) => { el.onmousedown = (e) => { e.preventDefault(); pick(i); }; });
+    // pointerdown (not click/mousedown) fires before the input's blur on every input type —
+    // mouse, pen, and touch alike — so a tap on a tablet selects the option instead of just
+    // closing the dropdown out from under it.
+    [...box.children].forEach((el, i) => { el.onpointerdown = (e) => { e.preventDefault(); pick(i); }; });
     hi = -1;
     position();
   }
