@@ -119,6 +119,43 @@ router.post('/', requireLogin, (req, res) => {
     lines = rawLines.map((l) => ({ ...l, taxRate: forcedRate, discountType: null, discountValue: null }));
   }
 
+  // "Buy X get Y free" (server/routes/items.js's promo_buy_qty/promo_get_qty/
+  // promo_free_item_id) is resolved here, from the real quantities actually being bought —
+  // never from anything the client sends for a "free" line itself. The client only ever shows
+  // a preview of it; what it submits as `lines` leaves that preview line out entirely, the
+  // same as every other figure this route refuses to trust from the client. This is also what
+  // makes it work correctly for cashiers: their forced-no-discount stripping just above only
+  // ever touches lines a person actually added, never a line generated below it.
+  const boughtQtyByItem = new Map();
+  for (const l of lines) {
+    if (!l.itemId) continue;
+    const rawAmt = num(l.price) * num(l.qty);
+    // A line that already costs nothing — whether it's this same promo's own free line from
+    // an earlier call, or a line someone (an admin/manager is trusted to apply any discount
+    // manually) discounted to $0 for an unrelated reason — doesn't itself count toward
+    // earning more free units. Without this, a 100%-off line's quantity would double as
+    // "bought" quantity, letting a discount compound into an ever-larger free amount.
+    if (rawAmt > 0 && applyDiscount(l, rawAmt) >= rawAmt) continue;
+    boughtQtyByItem.set(l.itemId, (boughtQtyByItem.get(l.itemId) || 0) + num(l.qty));
+  }
+  if (boughtQtyByItem.size) {
+    const ids = [...boughtQtyByItem.keys()];
+    const placeholders = ids.map(() => '?').join(',');
+    const promos = db.prepare(`SELECT id, promo_buy_qty, promo_get_qty, promo_free_item_id FROM items WHERE id IN (${placeholders}) AND promo_buy_qty IS NOT NULL AND promo_get_qty IS NOT NULL`).all(...ids);
+    const freeLines = [];
+    for (const p of promos) {
+      const freeQty = Math.floor((boughtQtyByItem.get(p.id) || 0) / p.promo_buy_qty) * p.promo_get_qty;
+      if (freeQty <= 0) continue;
+      const target = db.prepare('SELECT id, name, price FROM items WHERE id = ?').get(p.promo_free_item_id || p.id);
+      if (!target) continue; // the reward item was deleted since the promo was set up
+      // taxRate is 0 rather than the line's usual rate on principle, not because it changes
+      // anything — a 100%-off line's tax is $0 at any rate — so a receipt never shows a rate
+      // next to a line that charged nothing.
+      freeLines.push({ itemId: target.id, name: `🎁 ${target.name} — free (buy ${p.promo_buy_qty} get ${p.promo_get_qty} free)`, price: target.price, qty: freeQty, taxRate: 0, discountType: 'pct', discountValue: 100 });
+    }
+    lines = lines.concat(freeLines);
+  }
+
   // This event's charity rules, loaded once rather than per line. category '' is the "all
   // sales" catch-all; any other category only applies to items tagged with that category.
   // A category-specific rule takes priority over the catch-all when an item matches both.

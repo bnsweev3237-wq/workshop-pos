@@ -15,6 +15,14 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.10.0',
+    date: '2026-12-03',
+    notes: [
+      'Items can now have a "buy X get Y free" promotion — of themselves (buy 2 get 1 free) or of a different item entirely (a free cookie with a coffee) — set up in the Calculator tab\'s Pricing card and applied automatically on the Sell page once enough of the item is in the ticket.',
+      'Fixed the Custom Orders status dropdown being too narrow to read, and a ticket line\'s item name being squeezed unreadably narrow (most noticeable checking out a custom order).',
+    ],
+  },
+  {
     version: '2.9.2',
     date: '2026-11-30',
     notes: [

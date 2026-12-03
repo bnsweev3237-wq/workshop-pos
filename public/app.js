@@ -433,6 +433,9 @@ function readForm() {
     costMode, minutes: $('minutes').value, rate: $('rate').value, overhead: $('overhead').value,
     mode, pct: $('pct').value, round: $('round').value, override: $('override').value,
     resaleCost: $('resaleCost').value, resalePrice: $('resalePrice').value,
+    promoBuyQty: $('itemPromoEnable').checked ? $('promoBuyQty').value : '',
+    promoGetQty: $('itemPromoEnable').checked ? $('promoGetQty').value : '',
+    promoFreeItemId: $('itemPromoEnable').checked ? ($('promoFreeItem').value || null) : null,
   };
 }
 
@@ -517,6 +520,12 @@ function restore(s) {
   $('pct').value = s.pct; $('round').value = s.round; $('override').value = s.override ?? '';
   $('resaleCost').value = s.cost ?? 0; $('resalePrice').value = s.price ?? 0;
   setMode(s.mode, true);
+  refreshPromoFreeItemOptions(s.id || null);
+  $('itemPromoEnable').checked = !!(s.promoBuyQty && s.promoGetQty);
+  $('itemPromoFields').hidden = !$('itemPromoEnable').checked;
+  $('promoBuyQty').value = s.promoBuyQty || 1;
+  $('promoGetQty').value = s.promoGetQty || 1;
+  $('promoFreeItem').value = s.promoFreeItemId || '';
   currentEditId = s.id || null;
 }
 let currentEditId = null;
@@ -785,7 +794,19 @@ function itemStatus(it) {
   const priceMoved = Math.abs(diff) >= 0.005;
   return { c, diff, costDiff, priceMoved, moved: priceMoved || Math.abs(costDiff) >= 0.005 };
 }
-async function loadItems() { items = await api('GET', `/api/items/full?test=${testMode ? 1 : 0}`); renderItems(); refreshCategoryList(); }
+async function loadItems() { items = await api('GET', `/api/items/full?test=${testMode ? 1 : 0}`); renderItems(); refreshCategoryList(); refreshPromoFreeItemOptions(); }
+// The "Buy X get Y free" reward-item picker — every other item in this same catalog
+// (real/test, matching server/routes/items.js's own cross-catalog check), minus whichever
+// item is currently open in the editor: picking itself is pointless, "same item" (the
+// checkbox's default, blank-value option) already means exactly that.
+function refreshPromoFreeItemOptions(excludeId = currentEditId) {
+  const sel = $('promoFreeItem');
+  const current = sel.value;
+  const options = items.filter(it => it.id !== excludeId).sort((a, b) => a.name.localeCompare(b.name));
+  sel.innerHTML = '<option value="">Same item</option>' + options.map(it => `<option value="${it.id}">${esc(it.name)}</option>`).join('');
+  if (options.some(it => it.id === current)) sel.value = current;
+}
+$('itemPromoEnable').addEventListener('change', () => { $('itemPromoFields').hidden = !$('itemPromoEnable').checked; });
 async function deleteItem(it) {
   if (!await askConfirm(`Delete “${it.name}”? This can’t be undone.`, 'Delete item')) return;
   await api('DELETE', '/api/items/' + it.id);
@@ -828,9 +849,11 @@ function renderItems() {
     const catBadge = (it.categories || []).map(c => ` · <span class="cat-badge">${esc(c)}</span>`).join('');
     const notForShowsBadge = it.notForShows ? ' · <span class="cat-badge warn-badge">Custom — not for shows</span>' : '';
     const notesBadge = it.notes ? ` · <span class="cat-badge" title="${esc(it.notes)}">📝 note</span>` : '';
+    const promoFreeName = it.promoFreeItemId ? (items.find(x => x.id === it.promoFreeItemId)?.name || 'another item') : it.name;
+    const promoBadge = (it.promoBuyQty && it.promoGetQty) ? ` · <span class="cat-badge">🎁 Buy ${it.promoBuyQty} get ${it.promoGetQty} free — ${esc(promoFreeName)}</span>` : '';
     const tr = document.createElement('tr'); tr.dataset.id = it.id;
     tr.innerHTML = `
-      <td><div class="item-name-cell">${it.photo ? `<img class="item-thumb" src="${it.photo}">` : ''}<div><div class="iname"></div><div class="meta">${it.itemNo ? `#${it.itemNo} · ` : ''}${typeLabel} · saved ${it.savedAt ? new Date(it.savedAt).toLocaleDateString() : 'earlier'}${catBadge}${notForShowsBadge}${notesBadge}</div></div></div></td>
+      <td><div class="item-name-cell">${it.photo ? `<img class="item-thumb" src="${it.photo}">` : ''}<div><div class="iname"></div><div class="meta">${it.itemNo ? `#${it.itemNo} · ` : ''}${typeLabel} · saved ${it.savedAt ? new Date(it.savedAt).toLocaleDateString() : 'earlier'}${catBadge}${notForShowsBadge}${notesBadge}${promoBadge}</div></div></div></td>
       <td class="num" data-l="Cost now">${money(c.cost)}${moved && Math.abs(costDiff) >= 0.005 ? `<small>${costDiff > 0 ? 'up' : 'down'} ${money(Math.abs(costDiff))} from ${money(num(it.cost))}</small>` : ''}</td>
       <td class="num" data-l="Sales price">${priceMoved ? `<span class="old">${money(num(it.price))}</span> <b>${money(c.price)}</b><span class="chg">${diff > 0 ? '▲' : '▼'} ${money(Math.abs(diff))}</span>` : `<b>${money(c.price)}</b>`}
         <small class="${c.price - c.cost < 0 ? 'neg' : ''}">${!priceMoved && c.overridden ? `your price · suggested ${money(c.suggested)} · ` : !priceMoved && moved ? 'price unchanged after rounding · ' : ''}margin ${c.price > 0 ? ((c.price - c.cost) / c.price * 100).toFixed(0) : 0}%</small></td>
@@ -1440,12 +1463,48 @@ function setMobileCartOpen(open) {
 $('mobileCartBar').onclick = () => setMobileCartOpen(!$('posSummary').classList.contains('open'));
 $('posSummaryClose').onclick = () => setMobileCartOpen(false);
 $('cartBackdrop').onclick = () => setMobileCartOpen(false);
+// "Buy X get Y free" preview — a display-only convenience so the cashier sees the free line
+// before checkout. Never trusted as-is: checkout (payload below) strips every `promo` line
+// back out before sending, and the server (server/routes/sales.js) recomputes its own from
+// the real lines' itemId/qty, the only place this is authoritative. Dropping and rebuilding
+// every `promo` line on each call (rather than patching qty in place) keeps this simple and
+// correct even as the rest of the ticket changes around it — there's never more than a
+// handful of lines, so recomputing from scratch every render is cheap.
+function recomputePromoLines() {
+  ticket = ticket.filter((l) => !l.promo);
+  const boughtQty = new Map();
+  for (const l of ticket) { if (l.itemId) boughtQty.set(l.itemId, (boughtQty.get(l.itemId) || 0) + num(l.qty)); }
+  for (const [itemId, qty] of boughtQty) {
+    const it = itemById(itemId);
+    if (!it || !it.promoBuyQty || !it.promoGetQty) continue;
+    const freeQty = Math.floor(qty / it.promoBuyQty) * it.promoGetQty;
+    if (freeQty <= 0) continue;
+    const target = it.promoFreeItemId ? itemById(it.promoFreeItemId) : it;
+    if (!target) continue; // reward item no longer exists
+    ticket.push({
+      id: cid(), itemId: target.id, name: `🎁 ${target.name} — free (buy ${it.promoBuyQty} get ${it.promoGetQty} free)`,
+      price: target.price, qty: freeQty, taxRate: 0, taxOverridden: true, discountType: 'pct', discountValue: 100, promo: true,
+    });
+  }
+}
 function renderTicket() {
+  recomputePromoLines();
   const box = $('ticketLines'); box.innerHTML = '';
   const canDiscount = !isRestrictedCashier();
   for (const l of ticket) {
     const { rawAmt, discAmt, amt } = lineTaxSplit(l, false);
     const row = document.createElement('div'); row.className = 'tline';
+    // A promo line is entirely computed (recomputePromoLines, above) from how much of its
+    // trigger item is actually in the ticket — there's nothing on it for a cashier to adjust,
+    // and letting them delete/discount/retax it would just get undone on the next render
+    // anyway. Shown as a plain name + amount row instead of the usual controls.
+    if (l.promo) {
+      row.innerHTML = `<div class="nm"></div><div class="amt"></div>`;
+      row.querySelector('.nm').textContent = `${l.qty} × ${l.name}`;
+      row.querySelector('.amt').innerHTML = `<span class="old">${money(rawAmt)}</span> ${money(amt)}`;
+      box.appendChild(row);
+      continue;
+    }
     row.innerHTML = `<div class="nm"></div><div class="qstep"><button class="minus">−</button><span></span><button class="plus">+</button></div>
       <div class="taxmini"><input type="number" min="0" step="0.1" inputmode="decimal" class="lineTax" title="Tax rate for this item"><span>%</span></div>
       <div class="amt"></div>
@@ -1544,7 +1603,9 @@ $('checkout').onclick = async () => {
   const customerEmail = $('posCustomerEmail').value.trim();
   const payload = {
     eventId: ev?.id || null, test: testMode, taxIncluded: eventTaxIncluded(ev, tender),
-    lines: ticket.map(l => ({ itemId: l.itemId, name: l.name, price: l.price, qty: l.qty, taxRate: num(l.taxRate), discountType: l.discountType || null, discountValue: l.discountValue || null })),
+    // `promo` lines (recomputePromoLines, in renderTicket) are preview-only — the server
+    // recomputes "buy X get Y free" itself, authoritatively, from the real lines below.
+    lines: ticket.filter(l => !l.promo).map(l => ({ itemId: l.itemId, name: l.name, price: l.price, qty: l.qty, taxRate: num(l.taxRate), discountType: l.discountType || null, discountValue: l.discountValue || null })),
     tender, received,
     cardProcessorId: tender !== 'cash' ? ($('cardProcessor').value || null) : null,
     customOrderId: checkoutOrderId,
@@ -3932,7 +3993,7 @@ $('releaseNotesModal').addEventListener('click', e => { if (e.target === $('rele
 // Keep this in sync with what the app actually does — update it in the same commit as any
 // release that changes a workflow, the same discipline server/release-notes.js already gets.
 const HELP_SECTIONS = [
-  { title: 'Calculator', body: 'Price an item from its materials, labor, and overhead, plus a markup/margin/multiplier. "Resale" items (bought ready-made) skip straight to a cost and sale price instead. Save an item here before it can be sold.' },
+  { title: 'Calculator', body: 'Price an item from its materials, labor, and overhead, plus a markup/margin/multiplier. "Resale" items (bought ready-made) skip straight to a cost and sale price instead. Save an item here before it can be sold. The Pricing card\'s "Buy X get Y free" option sets up a promo for the item — of itself (e.g. buy 2 get 1 free) or of a different item (e.g. a free cookie with a coffee) — that\'s applied automatically on the Sell page once enough is in the ticket, no code needed at the register.' },
   { title: 'Materials', body: 'Your material library — enter a price once and every item using it recalculates when the price changes. Keep stock here up to date for low-stock warnings.' },
   { title: 'Items', body: 'Every saved item, its current cost/price, and stock. Tag items with categories for charity rules and event item-scoping, and mark one "not for shows" to keep it off the Sell page at any event. Price tags (an item\'s "Labels" button, or printed in bulk from the Sell/Events pages) can include a barcode, or a QR code a customer can scan with their phone to see the name and price — pick which from the tag-printing options, or print with neither.' },
   { title: 'Custom Orders', body: 'Made-to-order or custom pieces tracked from request to pickup (or shipment), separate from the regular catalog and event inventory. Its "Check out this order" button loads the order onto the Sell page ticket to ring up the actual sale.' },

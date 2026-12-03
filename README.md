@@ -354,6 +354,25 @@ accounts can add one from the Sell page ticket; the cashier role can't — the c
 shown to it, and the server rejects a discount on a cashier's ticket even if sent directly,
 so this isn't just a UI restriction.
 
+## Promotions ("buy X get Y free")
+
+An item in the Calculator tab's Pricing card can carry one "buy X get Y free" promo —
+buy 2 get 1 free of itself, or buy 1 get 1 free of a different item entirely (like a free
+cookie with a coffee). It's applied automatically on the Sell page ticket once enough of the
+trigger item is in it (every multiple of the buy quantity earns another batch of free units —
+buy 4 at "buy 2 get 1 free" earns 2 free, not 1), with no code or manual discount needed at
+the register.
+
+The free line shown on the ticket before checkout is only ever a preview. The actual free
+quantity is computed server-side at checkout, from the real items and quantities being
+bought — never trusted from the client — so it works the same for every role, including a
+cashier (who can't apply discounts at all otherwise) and can't be inflated by tampering with
+the request. A quantity that's already discounted to $0 (whether from this same promo or a
+manual discount) doesn't itself count toward earning more free units, so a discount can't be
+stacked into an ever-larger free amount. Deleting an item that's set as another item's reward
+disables that promo entirely rather than silently falling back to giving away the trigger
+item itself.
+
 ## Returns
 
 A customer bringing something back — distinct from voiding a sale (the Sell page's existing

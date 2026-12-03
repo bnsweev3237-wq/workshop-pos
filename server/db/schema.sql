@@ -99,7 +99,15 @@ CREATE TABLE IF NOT EXISTS items (
   not_for_shows INTEGER NOT NULL DEFAULT 0,
   -- Free-text, for your own reference (care instructions, a supplier quirk, whatever) —
   -- never shown on the Sell page, same visibility as cost/materials.
-  notes TEXT
+  notes TEXT,
+  -- "Buy X get Y free" promo, optional — promo_buy_qty NULL means this item has no promo.
+  -- promo_free_item_id NULL means the free unit is this same item (buy one get one free);
+  -- set, it names a different reward item instead. Recomputed server-side at checkout from
+  -- these three fields and the ticket's actual quantities (server/routes/sales.js) — never
+  -- trusted from the client, the same way every other pricing figure here is authoritative.
+  promo_buy_qty INTEGER,
+  promo_get_qty INTEGER,
+  promo_free_item_id TEXT REFERENCES items(id) ON DELETE SET NULL
 );
 
 -- A single item can belong to several categories (e.g. both "Jewelry" and "Military") —
