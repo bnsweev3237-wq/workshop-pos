@@ -46,6 +46,20 @@ function categoriesByItem(itemIds) {
 }
 const categoriesFor = (itemId) => db.prepare('SELECT category FROM item_categories WHERE item_id = ? ORDER BY category').all(itemId).map((r) => r.category);
 
+// Batch-resolves each promo's reward item name (for display — "Buy 2, get a Widget free")
+// the same way categoriesByItem batches category lookups above, rather than a query per row.
+function promoFreeNamesByItem(rows) {
+  const ids = [...new Set(rows.map((r) => r.promo_free_item_id).filter(Boolean))];
+  const map = new Map();
+  if (!ids.length) return map;
+  const placeholders = ids.map(() => '?').join(',');
+  for (const r of db.prepare(`SELECT id, name FROM items WHERE id IN (${placeholders})`).all(...ids)) map.set(r.id, r.name);
+  return map;
+}
+// Active only when both legs are set — a half-filled promo (e.g. buy qty typed in, then
+// cleared) is the same as no promo at all, never "buy 0 get 0 free".
+const hasPromo = (r) => Number(r.promo_buy_qty) > 0 && Number(r.promo_get_qty) > 0;
+
 // What a cashier on the Sell page is allowed to see: enough to ring something up, nothing
 // about what it costs to make or what it's priced to earn — that's the whole reason this
 // split exists now that there's a real server to enforce it (the artifact version couldn't).
@@ -55,7 +69,14 @@ const categoriesFor = (itemId) => db.prepare('SELECT category FROM item_categori
 // photo is deliberately left out — this list is polled regularly and cached offline for the
 // Sell page, and every item's photo riding along on every poll would make that far heavier
 // for no benefit the Sell grid doesn't already get from the item's name and number.
-const toPublicItem = (r, categories) => ({ id: r.id, name: r.name, itemNo: r.item_no, categories: categories || [], price: r.price, stock: r.stock, low: r.low, notForShows: !!r.not_for_shows, test: !!r.test });
+// promoFreeName is this item's reward item's name, resolved by the caller (promoFreeNamesByItem)
+// — only ever shown, never trusted back; the server recomputes the real promo at checkout from
+// promoBuyQty/promoGetQty/promoFreeItemId themselves (server/routes/sales.js).
+const toPublicItem = (r, categories, promoFreeName) => ({
+  id: r.id, name: r.name, itemNo: r.item_no, categories: categories || [], price: r.price, stock: r.stock, low: r.low, notForShows: !!r.not_for_shows, test: !!r.test,
+  promoBuyQty: hasPromo(r) ? r.promo_buy_qty : null, promoGetQty: hasPromo(r) ? r.promo_get_qty : null,
+  promoFreeItemId: hasPromo(r) ? r.promo_free_item_id || null : null, promoFreeItemName: hasPromo(r) ? (promoFreeName || null) : null,
+});
 
 const toFullItem = (r, categories) => ({
   id: r.id, name: r.name, itemNo: r.item_no, itemType: r.item_type, categories: categories || [], materials: JSON.parse(r.materials_json),
@@ -63,6 +84,7 @@ const toFullItem = (r, categories) => ({
   mode: r.mode, pct: r.pct, round: r.round, override: r.override,
   stock: r.stock, low: r.low, price: r.price, cost: r.cost, savedAt: r.saved_at, createdAt: r.created_at, notForShows: !!r.not_for_shows,
   notes: r.notes || '', photo: r.photo || '', test: !!r.test,
+  promoBuyQty: hasPromo(r) ? r.promo_buy_qty : null, promoGetQty: hasPromo(r) ? r.promo_get_qty : null, promoFreeItemId: hasPromo(r) ? r.promo_free_item_id || null : null,
 });
 
 // Items are split into two fully independent catalogs by `test` — see schema.sql. Every
@@ -75,7 +97,8 @@ const testFlag = (req) => (req.query.test === '1' ? 1 : 0);
 router.get('/', requireLogin, (req, res) => {
   const rows = db.prepare('SELECT * FROM items WHERE test = ? ORDER BY saved_at DESC').all(testFlag(req));
   const cats = categoriesByItem(rows.map((r) => r.id));
-  res.json(rows.map((r) => toPublicItem(r, cats.get(r.id))));
+  const promoNames = promoFreeNamesByItem(rows);
+  res.json(rows.map((r) => toPublicItem(r, cats.get(r.id), promoNames.get(r.promo_free_item_id))));
 });
 
 // Calculator / Items (admin + manager, who can edit) and Reports (+ lead, read-only there)
@@ -207,8 +230,25 @@ router.post('/', requireManageItems, (req, res) => {
   const itemNo = isUpdate
     ? (db.prepare('SELECT item_no FROM items WHERE id = ?').get(b.id)?.item_no || genItemNo(db))
     : genItemNo(db);
+  const itemId = b.id || uid();
+  const test = b.test ? 1 : 0;
+
+  // "Buy X get Y free" — active only once both legs are a positive whole number; a half-set
+  // promo (e.g. buy qty typed in, then the get-qty field cleared) is stored as no promo at
+  // all, same as it never having been turned on. The reward item, if given, has to actually
+  // exist on this same real/test catalog (never silently point a real sale at a test item's
+  // stock, or vice versa) — an invalid or cross-catalog id just falls back to "this same
+  // item" rather than failing the whole save over one bad field.
+  const promoBuyQty = Math.max(0, Math.round(Number(b.promoBuyQty)) || 0);
+  const promoGetQty = Math.max(0, Math.round(Number(b.promoGetQty)) || 0);
+  const promoActive = promoBuyQty > 0 && promoGetQty > 0;
+  let promoFreeItemId = null;
+  if (promoActive && b.promoFreeItemId && b.promoFreeItemId !== itemId) {
+    const target = db.prepare('SELECT id FROM items WHERE id = ? AND test = ?').get(b.promoFreeItemId, test);
+    if (target) promoFreeItemId = target.id;
+  }
   const row = {
-    id: b.id || uid(),
+    id: itemId,
     name: b.name || '',
     item_no: itemNo,
     item_type: b.itemType === 'resale' ? 'resale' : 'made',
@@ -230,7 +270,10 @@ router.post('/', requireManageItems, (req, res) => {
     not_for_shows: b.notForShows ? 1 : 0,
     notes: String(b.notes || '').trim() || null,
     photo,
-    test: b.test ? 1 : 0,
+    test,
+    promo_buy_qty: promoActive ? promoBuyQty : null,
+    promo_get_qty: promoActive ? promoGetQty : null,
+    promo_free_item_id: promoFreeItemId,
   };
   // Categories are a flat array of strings from the client — deduped, trimmed, empties
   // dropped. Replaces the full set for this item, same delete-then-insert pattern as
@@ -238,11 +281,12 @@ router.post('/', requireManageItems, (req, res) => {
   const categories = [...new Set((Array.isArray(b.categories) ? b.categories : []).map((c) => String(c).trim()).filter(Boolean))];
   const tx = db.transaction(() => {
     db.prepare(`
-      INSERT INTO items (id, name, item_no, item_type, materials_json, cost_mode, minutes, rate, overhead, mode, pct, round, override, stock, low, price, cost, saved_at, created_at, not_for_shows, notes, photo, test)
-      VALUES (@id, @name, @item_no, @item_type, @materials_json, @cost_mode, @minutes, @rate, @overhead, @mode, @pct, @round, @override, @stock, @low, @price, @cost, @saved_at, @created_at, @not_for_shows, @notes, @photo, @test)
+      INSERT INTO items (id, name, item_no, item_type, materials_json, cost_mode, minutes, rate, overhead, mode, pct, round, override, stock, low, price, cost, saved_at, created_at, not_for_shows, notes, photo, test, promo_buy_qty, promo_get_qty, promo_free_item_id)
+      VALUES (@id, @name, @item_no, @item_type, @materials_json, @cost_mode, @minutes, @rate, @overhead, @mode, @pct, @round, @override, @stock, @low, @price, @cost, @saved_at, @created_at, @not_for_shows, @notes, @photo, @test, @promo_buy_qty, @promo_get_qty, @promo_free_item_id)
       ON CONFLICT(id) DO UPDATE SET name=@name, item_type=@item_type, materials_json=@materials_json, cost_mode=@cost_mode, minutes=@minutes,
         rate=@rate, overhead=@overhead, mode=@mode, pct=@pct, round=@round, override=@override, stock=@stock, low=@low,
-        price=@price, cost=@cost, saved_at=@saved_at, not_for_shows=@not_for_shows, notes=@notes, photo=@photo, test=@test
+        price=@price, cost=@cost, saved_at=@saved_at, not_for_shows=@not_for_shows, notes=@notes, photo=@photo, test=@test,
+        promo_buy_qty=@promo_buy_qty, promo_get_qty=@promo_get_qty, promo_free_item_id=@promo_free_item_id
     `).run(row);
     db.prepare('DELETE FROM item_categories WHERE item_id = ?').run(row.id);
     const insertCat = db.prepare('INSERT OR IGNORE INTO item_categories (item_id, category) VALUES (?, ?)');
@@ -262,6 +306,15 @@ router.delete('/:id', requireManageItems, (req, res) => {
     db.prepare('DELETE FROM item_categories WHERE item_id = ?').run(req.params.id);
     db.prepare('DELETE FROM event_items WHERE item_id = ?').run(req.params.id);
     db.prepare('UPDATE custom_order_items SET item_id = NULL WHERE item_id = ?').run(req.params.id);
+    // Any other item's "buy X get Y free" promo naming this one as the reward is disabled
+    // entirely, not just pointed at nothing — promo_free_item_id = NULL is also what "give
+    // away the trigger item itself" looks like (see schema.sql), so merely clearing the
+    // column here would silently turn "buy a coffee, get a free cookie" into "buy a coffee,
+    // get a free coffee" the moment Cookie is deleted. Safer to turn the promo off outright;
+    // the shop can reconfigure it (to a different item, or deliberately to "same item") if
+    // they still want it. Unconditional, covering both a fresh install's ON DELETE SET NULL
+    // and an upgraded database's column (added without that constraint — see migrate.js).
+    db.prepare('UPDATE items SET promo_buy_qty = NULL, promo_get_qty = NULL, promo_free_item_id = NULL WHERE promo_free_item_id = ?').run(req.params.id);
     db.prepare('DELETE FROM items WHERE id = ?').run(req.params.id);
   });
   tx();

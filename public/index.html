@@ -175,6 +175,20 @@
             <input id="override" type="number" min="0" step="0.01">
             <div class="hint">Set your own sales price, e.g. to match the market or a price you've already advertised. Leave blank to use the suggested price.</div>
           </div>
+          <div class="override-row">
+            <label class="chk-field">
+              <input type="checkbox" id="itemPromoEnable">
+              <span>Buy X get Y free</span>
+            </label>
+            <div id="itemPromoFields" hidden style="margin-top:10px">
+              <div class="row r3">
+                <div><label for="promoBuyQty">Buy (qty)</label><input id="promoBuyQty" type="number" min="1" step="1" value="1"></div>
+                <div><label for="promoGetQty">Get free (qty)</label><input id="promoGetQty" type="number" min="1" step="1" value="1"></div>
+                <div><label for="promoFreeItem">Free item</label><select id="promoFreeItem"><option value="">Same item</option></select></div>
+              </div>
+              <div class="hint">Applied automatically at checkout once enough of this item is in the ticket — e.g. buy 2 get 1 free of this same item, or buy 1 get 1 free of something else entirely, like a free cookie with a coffee.</div>
+            </div>
+          </div>
         </div>
 
         </div>

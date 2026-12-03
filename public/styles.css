@@ -200,6 +200,11 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 .items-table .iname { font-weight: 600; cursor: pointer; }
 .items-table .iname:hover { color: var(--accent); }
 .items-table .meta { font-size: 12px; color: var(--muted); }
+/* A bare <select> has almost no intrinsic width of its own (just enough for the dropdown
+   arrow), so auto table layout never gives its column enough room to show the selected
+   option's text — the Custom Orders status dropdown was getting clipped to a sliver even
+   though "width: 100%" was set. Pin a real minimum instead of relying on the column to grow. */
+.items-table select.statusSel { width: auto; min-width: 150px; }
 .chg { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--warn-soft); color: var(--warn); margin-left: 6px; }
 @media (max-width: 600px) {
   .items-table thead { display: none; }
@@ -248,8 +253,12 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 .pos-item.out .nm, .pos-item.out .pr { color: var(--danger); }
 .cat-badge { display: inline-block; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
 .cat-badge.warn-badge { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
-.tline { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px dashed var(--line); }
-.tline .nm { flex: 1; font-weight: 500; min-width: 0; overflow-wrap: break-word; }
+/* flex-wrap, with .nm forced to a full-width line of its own below — the ticket sits in a
+   narrow sidebar (and an even narrower phone sheet), and squeezing the name into whatever's
+   left after the qty stepper, tax box, amount, and discount/delete buttons made it unreadable
+   for anything longer than a couple words, which custom-order line names often are. */
+.tline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px dashed var(--line); }
+.tline .nm { flex: 1 1 100%; font-weight: 500; min-width: 0; overflow-wrap: break-word; }
 .tline .qstep { display: inline-flex; align-items: center; gap: 4px; }
 .tline .qstep button { width: 24px; height: 24px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; font: inherit; line-height: 1; }
 .tline .qstep span { width: 20px; text-align: center; font-variant-numeric: tabular-nums; }

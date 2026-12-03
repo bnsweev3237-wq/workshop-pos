@@ -97,6 +97,13 @@ function migrate(db) {
   ensureColumn('sales', 'customer_email', 'TEXT');
   ensureColumn('consignment_items', 'price', 'REAL');
   ensureColumn('consignment_items', 'cost', 'REAL');
+  ensureColumn('items', 'promo_buy_qty', 'INTEGER');
+  ensureColumn('items', 'promo_get_qty', 'INTEGER');
+  // No REFERENCES clause here (unlike schema.sql's version, for brand-new installs) — SQLite's
+  // ALTER TABLE ADD COLUMN doesn't reliably support adding a foreign-key-constrained column to
+  // an existing table, and the app validates promo_free_item_id itself (server/routes/items.js)
+  // regardless, so the constraint isn't load-bearing.
+  ensureColumn('items', 'promo_free_item_id', 'TEXT');
 
   // CREATE TABLE IF NOT EXISTS never adds an index to an existing table, so this needs its own
   // unconditional (idempotent) statement to reach installs that already had a sales table before
