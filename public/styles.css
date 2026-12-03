@@ -205,6 +205,12 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
    option's text — the Custom Orders status dropdown was getting clipped to a sliver even
    though "width: 100%" was set. Pin a real minimum instead of relying on the column to grow. */
 .items-table select.statusSel { width: auto; min-width: 150px; }
+/* Material-name autocomplete (attachSuggest in app.js) — position: fixed, sized from the
+   input's own rect in JS, so it floats above the erow-table's cells instead of being clipped
+   by them. */
+.suggest-list { position: fixed; z-index: 50; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); max-height: 220px; overflow-y: auto; }
+.suggest-list .opt { padding: 7px 10px; cursor: pointer; font-size: .92em; }
+.suggest-list .opt:hover, .suggest-list .opt.hi { background: var(--accent-soft); }
 .chg { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--warn-soft); color: var(--warn); margin-left: 6px; }
 @media (max-width: 600px) {
   .items-table thead { display: none; }

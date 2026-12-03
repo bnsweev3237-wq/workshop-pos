@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.10.1',
+    date: '2026-12-03',
+    notes: [
+      'Fixed material search in the Calculator tab sometimes not finding a material you\'ve already added to your library — typing part of its name (not just the very start of it) now reliably shows it in the suggestions.',
+    ],
+  },
+  {
     version: '2.10.0',
     date: '2026-12-03',
     notes: [

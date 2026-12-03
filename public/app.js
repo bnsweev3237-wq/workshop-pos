@@ -344,6 +344,55 @@ const libByName = name => name.trim() && lib.find(m => m.name.trim().toLowerCase
 const usedIn = id => items.filter(it => it.materials.some(r => r.libId === id)).length;
 const isLow = (stock, low) => low !== '' && low != null && num(stock) <= num(low);
 
+// A plain <input list="..."> leaves suggestion-matching entirely up to the browser, and that's
+// inconsistent: e.g. Chromium only suggests options that start with what's typed, so searching
+// a material by a later word in its name (or on browsers/devices that filter differently, or
+// barely at all) can turn up nothing even though it's right there in the library. This renders
+// our own dropdown instead, matching anywhere in the name, so typing any part of it works the
+// same way everywhere.
+function attachSuggest(input, getOptions) {
+  let box = null, opts = [], hi = -1;
+  function close() { box?.remove(); box = null; hi = -1; }
+  function position() {
+    if (!box) return;
+    const r = input.getBoundingClientRect();
+    Object.assign(box.style, { left: r.left + 'px', top: r.bottom + 'px', width: r.width + 'px' });
+  }
+  function setHi(i) {
+    hi = i;
+    [...box.children].forEach((el, idx) => el.classList.toggle('hi', idx === hi));
+    box.children[hi]?.scrollIntoView({ block: 'nearest' });
+  }
+  function pick(i) {
+    input.value = opts[i];
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    close();
+  }
+  function render() {
+    const q = input.value.trim().toLowerCase();
+    opts = q ? getOptions().filter((name) => name.toLowerCase().includes(q)).slice(0, 8) : [];
+    if (!opts.length) { close(); return; }
+    if (!box) { box = document.createElement('div'); box.className = 'suggest-list'; document.body.appendChild(box); }
+    box.innerHTML = opts.map((name) => `<div class="opt">${esc(name)}</div>`).join('');
+    [...box.children].forEach((el, i) => { el.onmousedown = (e) => { e.preventDefault(); pick(i); }; });
+    hi = -1;
+    position();
+  }
+  input.addEventListener('input', render);
+  input.addEventListener('focus', render);
+  input.addEventListener('blur', () => setTimeout(close, 150));
+  input.addEventListener('keydown', (e) => {
+    if (!box) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); setHi(Math.min(hi + 1, opts.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(Math.max(hi - 1, 0)); }
+    else if (e.key === 'Enter') { if (hi >= 0) { e.preventDefault(); pick(hi); } else close(); }
+    else if (e.key === 'Escape') close();
+  });
+  window.addEventListener('scroll', position, true);
+  window.addEventListener('resize', position);
+}
+
 // ---------- Calculator form ----------
 let mode = 'markup';
 let costMode = 'none';
@@ -393,7 +442,7 @@ function addMaterial(m = {}) {
   const tr = document.createElement('tr');
   tr.className = 'erow';
   tr.innerHTML = `
-    <td><input class="in-name" list="libList" placeholder="Type or pick a material"><span class="tag">● From library · edit price there</span></td>
+    <td><input class="in-name" placeholder="Type or pick a material"><span class="tag">● From library · edit price there</span></td>
     <td data-l="Price paid ($)"><input class="in-small" type="number" min="0" step="0.01" placeholder="0.00"></td>
     <td data-l="Makes / pack of"><input class="in-small" type="number" min="1" step="any"></td>
     <td data-l="Used per item"><input class="in-small" type="number" min="0" step="any"></td>
@@ -410,6 +459,7 @@ function addMaterial(m = {}) {
   if (linked) link(tr, linked);
   n.addEventListener('input', () => { const hit = libByName(n.value); hit ? link(tr, hit) : unlink(tr); });
   n.addEventListener('change', () => { const hit = libByName(n.value); if (hit) n.value = hit.name; });
+  attachSuggest(n, () => lib.map((m) => m.name).filter(Boolean));
   tr.addEventListener('input', calc);
   tr.querySelector('.del').onclick = () => { tr.remove(); calc(); };
   $('mats').appendChild(tr);
@@ -598,7 +648,6 @@ let libSearch = '';
 let libSort = loadSortPref('libSort');
 $('libSort').value = libSort;
 function renderLib() {
-  $('libList').innerHTML = lib.map(m => `<option value="${esc(m.name)}">`).join('');
   $('libCount').textContent = lib.length || '';
   const q = libSearch.trim().toLowerCase();
   const visible = sortByPref(lib.filter(m => !q || m.name.toLowerCase().includes(q)), libSort, (m) => m.created);
@@ -646,7 +695,6 @@ function renderLib() {
     const onRowChange = () => {
       m.name = n.value; m.price = p.value; m.yield = y.value; m.stock = stockIn.value; m.low = lowIn.value; m.sourceId = sourceSelect.value || null;
       refresh(); stockIn.classList.toggle('low-input', isLow(m.stock, m.low)); refreshLowMatBanner();
-      $('libList').innerHTML = lib.map(x => `<option value="${esc(x.name)}">`).join('');
       syncLinkedRows(); calc();
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => api('POST', '/api/materials', m), 500);
