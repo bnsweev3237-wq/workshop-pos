@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.10.2',
+    date: '2026-12-03',
+    notes: [
+      'Fixed tapping a material suggestion on a touchscreen not actually picking it — the suggestion list (added in 2.10.1) only responded to a mouse click, so on a tablet a tap would just close the list without filling in the material.',
+    ],
+  },
+  {
     version: '2.10.1',
     date: '2026-12-03',
     notes: [
