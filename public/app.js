@@ -2256,16 +2256,34 @@ try { $('evTagsBarcode').value = loadTagCodeMode(); } catch {}
 $('evTagsFormat').onchange = () => { try { localStorage.setItem('workshopPos.tagsFormat', $('evTagsFormat').value); } catch {} renderTagsHint('evTagsFormat', 'evTagsHint'); };
 $('evTagsBarcode').onchange = () => saveTagCodeMode($('evTagsBarcode').value);
 renderTagsHint('evTagsFormat', 'evTagsHint');
-function tagInnerHtml(it, i, mode, booth) {
+// Same shared-preference pattern as the barcode mode above, across the same three entry points.
+// Only meaningful once a logo is actually uploaded (Settings → Branding) — until then the
+// checkbox is disabled rather than silently printing nothing when checked.
+function loadTagLogoPref() { try { return localStorage.getItem('workshopPos.tagsLogo') === '1'; } catch { return false; } }
+function saveTagLogoPref(on) { try { localStorage.setItem('workshopPos.tagsLogo', on ? '1' : '0'); } catch {} }
+function refreshTagLogoCheckboxes() {
+  const pref = loadTagLogoPref();
+  for (const id of ['evTagsLogo', 'itemTagLogo', 'bulkTagLogo']) {
+    $(id).checked = pref && !!branding.logo;
+    $(id).disabled = !branding.logo;
+    $(id + 'Wrap').title = branding.logo ? '' : 'Upload a logo in Settings → Branding first';
+  }
+}
+['evTagsLogo', 'itemTagLogo', 'bulkTagLogo'].forEach((id) => $(id).onchange = () => saveTagLogoPref($(id).checked));
+// Not called here — `branding` (below) hasn't loaded yet this early in boot. applyBranding()
+// calls it once loadBranding() resolves, which happens before the app becomes usable.
+function tagInnerHtml(it, i, mode, booth, logo) {
   let idHtml = '';
   if (mode === 'barcode' && it.itemNo) idHtml = `<svg class="tag-barcode" id="tag-bc-${i}"></svg><div class="tag-no">${esc(it.itemNo)}</div>`;
   else if (mode === 'qr' && it.itemNo) idHtml = `<div class="tag-qr" id="tag-qr-${i}"></div><div class="tag-no">${esc(it.itemNo)}</div>`;
   else if (it.itemNo) idHtml = `<div class="tag-no">#${esc(it.itemNo)}</div>`;
-  return `<div class="tag-name">${esc(it.name)}</div><div class="tag-price">${money(num(it.price))}</div>${idHtml}${booth ? `<div class="tag-booth">Booth ${esc(booth)}</div>` : ''}`;
+  const logoHtml = logo && branding.logo ? `<img class="tag-logo" src="${branding.logo}">` : '';
+  return `${logoHtml}<div class="tag-name">${esc(it.name)}</div><div class="tag-price">${money(num(it.price))}</div>${idHtml}${booth ? `<div class="tag-booth">Booth ${esc(booth)}</div>` : ''}`;
 }
-function printPriceTags(tagItems, rawMode, booth, templateId) {
+function printPriceTags(tagItems, rawMode, booth, templateId, logo) {
   const tpl = AVERY_TEMPLATES[templateId];
   const mode = tpl.noBarcode ? 'none' : rawMode;
+  const showLogo = logo && !!branding.logo;
   printFromCard('printing-price-tags', 'priceTagsCard', () => {
     $('priceTagsCard').querySelector('.print-credit').style.display = tpl.cols ? 'none' : '';
     if (tpl.cols) {
@@ -2276,11 +2294,11 @@ function printPriceTags(tagItems, rawMode, booth, templateId) {
       const tagClass = `price-tag avery${tpl.shape === 'round' ? ' round' : ''}${tpl.compact ? ' compact' : ''}`;
       $('priceTagsGrid').innerHTML = sheets.map((sheetItems, si) => `
         <div class="avery-sheet" style="grid-template-columns:repeat(${tpl.cols},${tpl.labelW}in);grid-template-rows:repeat(${tpl.rows},${tpl.labelH}in);column-gap:${(tpl.colPitch - tpl.labelW).toFixed(4)}in;row-gap:${(tpl.rowPitch - tpl.labelH).toFixed(4)}in;padding:${tpl.marginTop}in 0 0 ${tpl.marginLeft}in">
-          ${sheetItems.map((it, j) => `<div class="${tagClass}">${tagInnerHtml(it, si * perSheet + j, mode, booth)}</div>`).join('')}
+          ${sheetItems.map((it, j) => `<div class="${tagClass}">${tagInnerHtml(it, si * perSheet + j, mode, booth, showLogo)}</div>`).join('')}
         </div>`).join('');
     } else {
       $('priceTagsGrid').className = 'tag-grid';
-      $('priceTagsGrid').innerHTML = tagItems.map((it, i) => `<div class="price-tag cutout">${tagInnerHtml(it, i, mode, booth)}</div>`).join('');
+      $('priceTagsGrid').innerHTML = tagItems.map((it, i) => `<div class="price-tag cutout">${tagInnerHtml(it, i, mode, booth, showLogo)}</div>`).join('');
     }
     if (mode === 'barcode' && window.JsBarcode) {
       tagItems.forEach((it, i) => {
@@ -2354,7 +2372,7 @@ $('evPrintTags').onclick = () => {
     if (!it) continue;
     for (let i = 0; i < qty; i++) tagItems.push({ name: it.name, price: eventAdjustedPrice(it.price, evForPricing), itemNo: it.itemNo });
   }
-  printPriceTags(tagItems, $('evTagsBarcode').value, $('evTagsBooth').value.trim(), $('evTagsFormat').value);
+  printPriceTags(tagItems, $('evTagsBarcode').value, $('evTagsBooth').value.trim(), $('evTagsFormat').value, $('evTagsLogo').checked);
 };
 // Items tab: print one item's tag — same options as the event flow (format/barcode/booth
 // preferences are shared via the same localStorage keys), plus how many copies to print, since
@@ -2380,7 +2398,7 @@ $('itemTagPrint').onclick = () => {
   if (!itemTagTarget) return;
   const copies = Math.max(1, Math.round(num($('itemTagCopies').value)) || 1);
   const tagItems = Array.from({ length: copies }, () => ({ name: itemTagTarget.name, price: itemTagTarget.price, itemNo: itemTagTarget.itemNo }));
-  printPriceTags(tagItems, $('itemTagBarcode').value, $('itemTagBooth').value.trim(), $('itemTagFormat').value);
+  printPriceTags(tagItems, $('itemTagBarcode').value, $('itemTagBooth').value.trim(), $('itemTagFormat').value, $('itemTagLogo').checked);
   closeItemTagModal();
 };
 // Items tab: "Print labels" card at the bottom — pick any number of items and how many of
@@ -2433,7 +2451,7 @@ $('bulkTagPrint').onclick = () => {
     if (!it) continue;
     for (let i = 0; i < qty; i++) tagItems.push({ name: it.name, price: it.price, itemNo: it.itemNo });
   }
-  printPriceTags(tagItems, $('bulkTagBarcode').value, $('bulkTagBooth').value.trim(), $('bulkTagFormat').value);
+  printPriceTags(tagItems, $('bulkTagBarcode').value, $('bulkTagBooth').value.trim(), $('bulkTagFormat').value, $('bulkTagLogo').checked);
 };
 $('evEnd').onclick = async () => {
   const existing = editingEventId ? events.find(e => e.id === editingEventId) : null;
@@ -3476,6 +3494,7 @@ function applyBranding() {
   if (branding.logo) $('loginBrandLogo').src = branding.logo;
   fillLetterhead('packingLetterhead', 'packingLetterheadLogo', 'packingLetterheadName');
   fillLetterhead('poLetterhead', 'poLetterheadLogo', 'poLetterheadName');
+  refreshTagLogoCheckboxes();
 }
 function renderBrandSwatches() {
   const cur = ($('brandAccentInput').value || '').toLowerCase();
@@ -4046,7 +4065,7 @@ $('releaseNotesModal').addEventListener('click', e => { if (e.target === $('rele
 const HELP_SECTIONS = [
   { title: 'Calculator', body: 'Price an item from its materials, labor, and overhead, plus a markup/margin/multiplier. "Resale" items (bought ready-made) skip straight to a cost and sale price instead. Save an item here before it can be sold. The Pricing card\'s "Buy X get Y free" option sets up a promo for the item — of itself (e.g. buy 2 get 1 free) or of a different item (e.g. a free cookie with a coffee) — that\'s applied automatically on the Sell page once enough is in the ticket, no code needed at the register.' },
   { title: 'Materials', body: 'Your material library — enter a price once and every item using it recalculates when the price changes. Keep stock here up to date for low-stock warnings.' },
-  { title: 'Items', body: 'Every saved item, its current cost/price, and stock. Tag items with categories for charity rules and event item-scoping, and mark one "not for shows" to keep it off the Sell page at any event. Price tags (an item\'s "Labels" button, or printed in bulk from the Sell/Events pages) can include a barcode, or a QR code a customer can scan with their phone to see the name and price — pick which from the tag-printing options, or print with neither.' },
+  { title: 'Items', body: 'Every saved item, its current cost/price, and stock. Tag items with categories for charity rules and event item-scoping, and mark one "not for shows" to keep it off the Sell page at any event. Price tags (an item\'s "Labels" button, or printed in bulk from the Sell/Events pages) can include a barcode, or a QR code a customer can scan with their phone to see the name and price — pick which from the tag-printing options, or print with neither — and optionally your logo (set one up in Settings → Branding first).' },
   { title: 'Custom Orders', body: 'Made-to-order or custom pieces tracked from request to pickup (or shipment), separate from the regular catalog and event inventory. Its "Check out this order" button loads the order onto the Sell page ticket to ring up the actual sale.' },
   { title: 'Consignment', body: 'Inventory placed with a shop or gallery, picked from your regular item catalog — sending it to a partner comes out of that item’s stock right away, same as a sale (admin/manager only). Its price is imported from the item automatically but can be changed per send. "Sent" and "Sold" are editable right in each partner’s table — update them directly for a rotation or a batch of sales, no per-item screen needed. Each partner, and a running total across all of them at the top of the tab, shows how much you’re owed so far (sold × price, after commission) and the cost/retail value of what’s still on their shelf. Removing an entry adds whatever’s still unsold back to your stock. May not be included on every plan.' },
   { title: 'Sell', body: 'Ring up sales, tag them to an open event, and optionally email a receipt — add a customer’s email at checkout and they’ll also get a one-click link to opt into hearing about future fairs, added to your mailing list. Works offline too: a sale made with no connection queues up and syncs once you’re back online.' },

@@ -297,7 +297,9 @@ fit a legible barcode or QR code, so those two always print the item number as p
 regardless of the "Code on tag" selection — pick any of the other sizes if you need a scannable
 tag. An optional booth number, set on the event itself right next to the label picker, prints on
 every tag either way — handy for a consignment shop or a multi-vendor show where more than one
-seller's tags end up in the same display.
+seller's tags end up in the same display. "Include your logo" adds your uploaded logo (see
+Branding, below) to each tag, scaled down to fit even the smallest label sizes; it's disabled
+until a logo is actually uploaded.
 
 A single item doesn't need a whole event for a tag reprint — click "Print labels" next to any
 item on the Items tab for the same label sheet, code, and booth number options in a small

@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.11.0',
+    date: '2026-12-04',
+    notes: [
+      'Price tags can now optionally include your logo — a checkbox next to the other tag-printing options, on any of the three ways to print them (a single item, an event, or a bulk batch). Upload a logo first in Settings → Branding; the checkbox stays off until one is set.',
+    ],
+  },
+  {
     version: '2.10.2',
     date: '2026-12-03',
     notes: [
