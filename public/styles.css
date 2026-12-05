@@ -74,6 +74,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: now
 td.num small { display: block; font-size: 11px; color: var(--muted); }
 .in-name { min-width: 140px; }
 .in-small { width: 88px; }
+.variant-label { font-weight: 500; }
 .tag { display: none; font-size: 11px; color: var(--accent); margin-top: 3px; font-weight: 500; }
 tr.linked .tag { display: block; }
 tr.linked .lib-chk-wrap { display: none; }
@@ -257,6 +258,13 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 .pos-item.out { background: var(--danger-soft); border-color: var(--danger); }
 .pos-item.out:hover { border-color: var(--danger); }
 .pos-item.out .nm, .pos-item.out .pr { color: var(--danger); }
+.variant-pick-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--card); cursor: pointer; font: inherit; color: var(--ink); margin-bottom: 8px; }
+.variant-pick-row:hover { border-color: var(--accent); }
+.variant-pick-row .nm { font-weight: 600; }
+.variant-pick-row .pr { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.variant-pick-row .st { font-size: 11px; color: var(--muted); }
+.variant-pick-row .st.low { color: var(--danger); font-weight: 600; }
+.variant-pick-row:disabled { opacity: 0.5; cursor: not-allowed; }
 .cat-badge { display: inline-block; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
 .cat-badge.warn-badge { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
 /* flex-wrap, with .nm forced to a full-width line of its own below — the ticket sits in a
@@ -302,6 +310,8 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 
 .chk-field { display: flex; align-items: flex-start; gap: 9px; font-size: 14px; color: var(--ink); cursor: pointer; user-select: none; margin-top: 12px; }
 .chk-field input { width: 17px; height: 17px; flex-shrink: 0; margin: 2px 0 0; accent-color: var(--accent); cursor: pointer; }
+.chk-field:has(input:disabled) { color: var(--muted); cursor: not-allowed; }
+.chk-field input:disabled { cursor: not-allowed; }
 
 .ev-item-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .ev-item-row .ev-item-qty { width: 64px !important; flex-shrink: 0; }
@@ -475,6 +485,7 @@ body.printing-purchase-order > :not(#purchaseOrderCard) {
 .price-tag .tag-qr { width: 40px; height: 40px; }
 .price-tag .tag-qr svg { display: block; width: 100%; height: 100%; }
 .price-tag .tag-no, .price-tag .tag-booth { font-size: 10px; color: #666; letter-spacing: 1px; }
+.price-tag .tag-logo { max-width: 70%; max-height: 28px; object-fit: contain; }
 /* Avery sheet mode: each .avery-sheet is one physical 8.5x11 sheet, sized and padded to match
    that template's real margins/pitch (set inline per-template in app.js, from AVERY_TEMPLATES —
    see that file for how each one's numbers were sourced), so tags land inside each sticker's
@@ -493,12 +504,14 @@ body.printing-purchase-order > :not(#purchaseOrderCard) {
 .price-tag.avery .tag-barcode { height: 22px; }
 .price-tag.avery .tag-qr { width: 22px; height: 22px; }
 .price-tag.avery .tag-no, .price-tag.avery .tag-booth { font-size: 7px; }
+.price-tag.avery .tag-logo { max-height: 14px; }
 /* 5167/5195 — half-inch/two-thirds-inch-tall strips, no barcode or QR (see AVERY_TEMPLATES'
    noBarcode), just name/price/item-no/booth squeezed into a much shorter label. */
 .price-tag.avery.compact { padding: 1px 3px; gap: 0; line-height: 1.1; }
 .price-tag.avery.compact .tag-name { font-size: 7px; }
 .price-tag.avery.compact .tag-price { font-size: 9px; }
 .price-tag.avery.compact .tag-no, .price-tag.avery.compact .tag-booth { font-size: 6px; letter-spacing: 0; }
+.price-tag.avery.compact .tag-logo { max-height: 9px; }
 
 /* ---- login / first-run setup ---- */
 .login-screen { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 40; }

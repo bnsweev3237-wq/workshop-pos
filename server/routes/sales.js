@@ -5,6 +5,7 @@ const { uid } = require('../lib/ids');
 const { requireReports, requireLogin } = require('../middleware/auth');
 const { getBool, getSetting } = require('../lib/settings');
 const { sendMail } = require('../lib/mail');
+const { variantLabel } = require('../lib/variants');
 
 const router = express.Router();
 
@@ -182,16 +183,28 @@ router.post('/', requireLogin, (req, res) => {
     // (non-catalog) lines never get a charity figure: there's no known cost for them, so no
     // profit to take a percentage of.
     let charityRule = null, charityPct = null, charityAmt = 0;
+    // A line's variantId is never trusted blindly — it has to actually resolve to a real
+    // item_variants row that belongs to the claimed item, same defense-in-depth posture as
+    // promo_free_item_id elsewhere in this file. A variant that doesn't resolve (deleted,
+    // mismatched item) is silently treated as no variant, same as an unknown itemId already is.
+    let variant = null;
+    let lineName = l.name;
     if (l.itemId) {
       const item = db.prepare('SELECT * FROM items WHERE id = ?').get(l.itemId);
       if (item) {
+        if (l.variantId) variant = db.prepare('SELECT * FROM item_variants WHERE id = ? AND item_id = ?').get(l.variantId, l.itemId);
+        if (variant) lineName = `${item.name} — ${variantLabel(JSON.parse(variant.values_json || '[]'))}`;
         const lineProfit = sub - item.cost * (Number(l.qty) || 0);
         profit += lineProfit;
         // Always decrement stock, test sale or not — items are split into independent real
         // and test catalogs (see schema.sql), so this only ever touches whichever side the
         // sold item itself belongs to. That's what lets a test sale actually exercise stock
         // changes, the whole point of a test item having its own stock in the first place.
-        stockChanges.push({ id: l.itemId, qty: Number(l.qty) || 0 });
+        // A variant's stock is tracked completely independently of its parent item's own
+        // stock (see schema.sql) — a variant line decrements item_variants, never items.
+        stockChanges.push(variant
+          ? { table: 'item_variants', id: variant.id, qty: Number(l.qty) || 0 }
+          : { table: 'items', id: l.itemId, qty: Number(l.qty) || 0 });
         // An item can belong to several categories now — the first one (alphabetically, via
         // the ORDER BY below) that has a matching rule wins. Same "first match" simplicity as
         // before, just checking a list instead of one string.
@@ -207,7 +220,7 @@ router.post('/', requireLogin, (req, res) => {
         }
       }
     }
-    finalLines.push({ itemId: l.itemId || null, name: l.name, price: Number(l.price) || 0, qty: Number(l.qty) || 0, taxRate: Number(l.taxRate) || 0, discountType, discountValue, discountAmt: discAmt, charityRule, charityPct, charityAmt });
+    finalLines.push({ itemId: l.itemId || null, variantId: variant ? variant.id : null, name: lineName, price: Number(l.price) || 0, qty: Number(l.qty) || 0, taxRate: Number(l.taxRate) || 0, discountType, discountValue, discountAmt: discAmt, charityRule, charityPct, charityAmt });
   }
   const total = subtotal + tax;
   const received = b.tender === 'cash' ? (Number(b.received) || 0) : total;
@@ -258,8 +271,9 @@ router.post('/', requireLogin, (req, res) => {
     `).run(row);
     // Never floored at 0 — a sale always goes through regardless of what stock is on record;
     // negative stock just means the count needs reconciling, not that checkout should stall.
+    // c.table is always one of the two literal strings set above, never client input.
     for (const c of stockChanges) {
-      db.prepare('UPDATE items SET stock = stock - ? WHERE id = ?').run(c.qty, c.id);
+      db.prepare(`UPDATE ${c.table} SET stock = stock - ? WHERE id = ?`).run(c.qty, c.id);
     }
     // Rung up from a custom order's "Check out this order" button — links the order to the
     // sale that just paid for it and credits the full amount toward amount_paid, same
@@ -336,10 +350,12 @@ router.delete('/:id', requireLogin, (req, res) => {
       voidedByUserId: req.user.id, voidedByUserName: req.user.name, voidedAt: Date.now(),
     });
     // Same reasoning as checkout: restoring stock is safe regardless of test or not, since
-    // each item only ever belongs to one side of the real/test split.
+    // each item only ever belongs to one side of the real/test split. A line that sold a
+    // variant restores that variant's own stock, never the parent item's.
     for (const l of lines) {
       if (!l.itemId) continue;
-      db.prepare('UPDATE items SET stock = stock + ? WHERE id = ?').run(Number(l.qty) || 0, l.itemId);
+      if (l.variantId) db.prepare('UPDATE item_variants SET stock = stock + ? WHERE id = ?').run(Number(l.qty) || 0, l.variantId);
+      else db.prepare('UPDATE items SET stock = stock + ? WHERE id = ?').run(Number(l.qty) || 0, l.itemId);
     }
     // Reverse the credit from checking out a custom order through this sale (see the checkout
     // transaction above) and detach the link — custom_orders.sale_id references sales(id), so
@@ -405,9 +421,18 @@ router.post('/:id/return', requireLogin, (req, res) => {
     if (original.itemId) {
       const item = db.prepare('SELECT cost FROM items WHERE id = ?').get(original.itemId);
       profit += sub - (item ? num(item.cost) : 0) * qty;
-      stockChanges.push({ id: original.itemId, qty });
+      // Restore into whichever pool the original sale actually took it from — the variant's
+      // own stock if it sold one, never the parent item's. A variant removed since the
+      // original sale just means there's nothing left to restore it into.
+      if (original.variantId) {
+        if (db.prepare('SELECT 1 FROM item_variants WHERE id = ?').get(original.variantId)) {
+          stockChanges.push({ table: 'item_variants', id: original.variantId, qty });
+        }
+      } else {
+        stockChanges.push({ table: 'items', id: original.itemId, qty });
+      }
     }
-    finalLines.push({ lineIndex, itemId: original.itemId || null, name: original.name, price: perUnit, qty, taxRate: num(original.taxRate) });
+    finalLines.push({ lineIndex, itemId: original.itemId || null, variantId: original.variantId || null, name: original.name, price: perUnit, qty, taxRate: num(original.taxRate) });
   }
   const total = subtotal + tax;
   const tender = req.body?.tender === 'cash' ? 'cash' : 'other';
@@ -422,7 +447,8 @@ router.post('/:id/return', requireLogin, (req, res) => {
       INSERT INTO returns (id, sale_id, event_id, test, tax_included, lines_json, subtotal, tax, total, profit, reason, tender, user_id, user_name, created_at)
       VALUES (@id, @sale_id, @event_id, @test, @tax_included, @lines_json, @subtotal, @tax, @total, @profit, @reason, @tender, @user_id, @user_name, @created_at)
     `).run(row);
-    for (const c of stockChanges) db.prepare('UPDATE items SET stock = stock + ? WHERE id = ?').run(c.qty, c.id);
+    // c.table is always one of the two literal strings set above, never client input.
+    for (const c of stockChanges) db.prepare(`UPDATE ${c.table} SET stock = stock + ? WHERE id = ?`).run(c.qty, c.id);
   });
   tx();
   res.json({ ok: true, total });

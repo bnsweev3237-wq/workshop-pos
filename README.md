@@ -78,6 +78,8 @@ Working end to end, tested:
 - Licensing groundwork (Settings → License, admin-only) — an instance can optionally be given
   a key and check in with a central license server. Inert with no key set, which is every
   install's default today. See "Licensing (groundwork)" below.
+- Item variants — user-defined dimensions (e.g. Color, Size) combined into every combination,
+  each with its own stock and an optional price override. See "Item variants" below.
 
 Also working: an Electron desktop package — the same server and UI, running inside a native
 window with its own per-install database in the OS's standard app-data folder — and a GitHub
@@ -297,7 +299,9 @@ fit a legible barcode or QR code, so those two always print the item number as p
 regardless of the "Code on tag" selection — pick any of the other sizes if you need a scannable
 tag. An optional booth number, set on the event itself right next to the label picker, prints on
 every tag either way — handy for a consignment shop or a multi-vendor show where more than one
-seller's tags end up in the same display.
+seller's tags end up in the same display. "Include your logo" adds your uploaded logo (see
+Branding, below) to each tag, scaled down to fit even the smallest label sizes; it's disabled
+until a logo is actually uploaded.
 
 A single item doesn't need a whole event for a tag reprint — click "Print labels" next to any
 item on the Items tab for the same label sheet, code, and booth number options in a small
@@ -372,6 +376,35 @@ manual discount) doesn't itself count toward earning more free units, so a disco
 stacked into an ever-larger free amount. Deleting an item that's set as another item's reward
 disables that promo entirely rather than silently falling back to giving away the trigger
 item itself.
+
+## Item variants
+
+An item in the Calculator tab can carry its own variant dimensions — not picked from a preset
+list, but typed in: a dimension name (e.g. "Color") and its comma-separated values (e.g. "Red,
+Blue, Green"). "Generate combinations" then builds every combination across however many
+dimensions are defined (Color × Size, etc.) as its own row, each with an independently tracked
+stock count and, optionally, its own price override (defaults to the item's own price if left
+blank). Regenerating after adding a value only adds new rows — it never removes an existing
+one, so tweaking a dimension can't silently wipe out a combination's recorded stock.
+
+Once an item has variants, it's always sold, tagged, ordered, and consigned by the specific
+combination, never the item as a whole — the item's own stock stays at whatever it was (usually
+0) and is never touched by a variant sale, consignment send, or custom order. Everywhere an
+item shows up gets a variant picker instead of adding the item directly:
+- **Sell page**: tapping a variant-bearing tile opens a small picker (name, stock, price) instead
+  of adding it straight to the ticket; scanning or typing a variant's own item number (same
+  item-number lookup used for a plain item) adds that exact combination directly, no picker
+  needed.
+- **Price tags**: printing a tag for a variant-bearing item (single-item, per-event, or the Items
+  tab's bulk batch) picks which combination(s) and composes the item's name with the variant's
+  label (e.g. "Scrunchie — Red"), using that combination's own resolved price and item number.
+- **Custom Orders / Consignment**: adding an item that has variants shows a variant picker before
+  the line is added; the order line or consignment entry's name and price are the specific
+  combination's, and its own stock (not the item's) is what moves.
+
+Not modeled: no per-variant cost or photo (cost basis and photo stay item-level), no CSV
+import/export of variants, and Reports still aggregates by item — a sale of "Red" and "Blue" of
+the same item rolls up together, not broken out per variant.
 
 ## Returns
 

@@ -469,6 +469,72 @@ function addMaterial(m = {}) {
   return n;
 }
 
+// ---------- Variants ----------
+// A dimension row is read-only state kept in the DOM (name + comma-separated values), same
+// convention as the Materials table above — no separate JS array to keep in sync.
+function addVariantDim(d = {}) {
+  d = { name: '', values: [], ...d };
+  const tr = document.createElement('tr');
+  tr.className = 'erow';
+  tr.innerHTML = `
+    <td><input class="in-dim-name" placeholder="e.g. Color"></td>
+    <td><input class="in-dim-values" placeholder="e.g. Red, Blue, Green"></td>
+    <td class="acts"><button class="icon-btn del" title="Remove">×</button></td>`;
+  const [n, v] = tr.querySelectorAll('input');
+  n.value = d.name; v.value = (d.values || []).join(', ');
+  tr.querySelector('.del').onclick = () => tr.remove();
+  $('variantDims').appendChild(tr);
+  return n;
+}
+// A combination row's identity is its values tuple (dataset.values, JSON-encoded) plus its
+// server-assigned id (dataset.variantId, blank for one not saved yet) — read back out in
+// readForm() below exactly as stored, never recomputed from the dimension rows, so editing a
+// dimension's values never silently relabels or disowns an already-saved combination.
+function addVariantCombo(v = {}) {
+  v = { id: null, values: [], priceOverride: '', stock: 0, low: '', ...v };
+  const tr = document.createElement('tr');
+  tr.className = 'erow';
+  tr.dataset.variantId = v.id || '';
+  tr.dataset.values = JSON.stringify(v.values);
+  tr.innerHTML = `
+    <td class="variant-label">${esc(v.values.join(' / ') || '—')}</td>
+    <td data-l="Stock"><input class="in-small" type="number" step="1"></td>
+    <td data-l="Low stock at"><input class="in-small" type="number" min="0" step="1" placeholder="optional"></td>
+    <td data-l="Price override"><input class="in-small" type="number" min="0" step="0.01" placeholder="item price"></td>
+    <td class="acts"><button class="icon-btn del" title="Remove">×</button></td>`;
+  const [stockIn, lowIn, priceIn] = tr.querySelectorAll('input');
+  stockIn.value = v.stock ?? 0; lowIn.value = v.low ?? ''; priceIn.value = v.priceOverride ?? '';
+  tr.querySelector('.del').onclick = () => tr.remove();
+  $('variantCombos').appendChild(tr);
+  return tr;
+}
+$('addVariantDim').onclick = () => addVariantDim().focus();
+// Adds one row per combination not already present (matched by its values tuple) — never
+// removes an existing row, so regenerating after tweaking a dimension's values can't silently
+// wipe out a combination's stock just because it's temporarily not in the generated set.
+$('genVariants').onclick = () => {
+  const dims = [...$('variantDims').children].map((tr) => {
+    const [n, v] = tr.querySelectorAll('input');
+    return { name: n.value.trim(), values: v.value.split(',').map((x) => x.trim()).filter(Boolean) };
+  }).filter((d) => d.name && d.values.length);
+  if (!dims.length) { toast('Add at least one dimension with values first'); return; }
+  let combos = [[]];
+  for (const d of dims) {
+    const next = [];
+    for (const c of combos) for (const val of d.values) next.push([...c, val]);
+    combos = next;
+  }
+  if (combos.length > 200) { toast(`That's ${combos.length} combinations — try fewer dimensions/values (limit 200)`); return; }
+  const existingKeys = new Set([...$('variantCombos').children].map((tr) => JSON.parse(tr.dataset.values).join('\u0000')));
+  let added = 0;
+  for (const values of combos) {
+    if (existingKeys.has(values.join('\u0000'))) continue;
+    addVariantCombo({ values });
+    added++;
+  }
+  toast(added ? `Added ${added} new combination${added === 1 ? '' : 's'}` : 'No new combinations — all already exist');
+};
+
 function readForm() {
   return {
     itemType,
@@ -489,6 +555,18 @@ function readForm() {
     promoBuyQty: $('itemPromoEnable').checked ? $('promoBuyQty').value : '',
     promoGetQty: $('itemPromoEnable').checked ? $('promoGetQty').value : '',
     promoFreeItemId: $('itemPromoEnable').checked ? ($('promoFreeItem').value || null) : null,
+    variantGroups: [...$('variantDims').children].map((tr) => {
+      const [n, v] = tr.querySelectorAll('input');
+      return { name: n.value.trim(), values: v.value.split(',').map((x) => x.trim()).filter(Boolean) };
+    }).filter((d) => d.name && d.values.length),
+    variants: [...$('variantCombos').children].map((tr) => {
+      const [stockIn, lowIn, priceIn] = tr.querySelectorAll('input');
+      return {
+        id: tr.dataset.variantId || undefined,
+        values: JSON.parse(tr.dataset.values || '[]'),
+        stock: stockIn.value, low: lowIn.value, priceOverride: priceIn.value,
+      };
+    }),
   };
 }
 
@@ -568,6 +646,10 @@ function restore(s) {
   $('stock').value = s.stock ?? 0; $('itemLow').value = s.low ?? '';
   $('mats').innerHTML = '';
   (s.materials.length ? s.materials : [{}]).forEach(m => addMaterial(m));
+  $('variantDims').innerHTML = '';
+  (s.variantGroups || []).forEach(g => addVariantDim(g));
+  $('variantCombos').innerHTML = '';
+  (s.variants || []).forEach(v => addVariantCombo(v));
   $('minutes').value = s.minutes; $('rate').value = s.rate; $('overhead').value = s.overhead;
   setCostMode(s.costMode || 'none');
   $('pct').value = s.pct; $('round').value = s.round; $('override').value = s.override ?? '';
@@ -1104,7 +1186,7 @@ function fillOrderForm(o) {
   // The item picker only becomes usable once the order has an id, same reason as an event's
   // item picker and charity rules — there's nowhere to attach a line to yet otherwise.
   $('orderItemsSection').hidden = !o;
-  orderLineItems = (o?.items || []).map((li) => ({ itemId: li.itemId, itemName: li.itemName, price: li.price, qty: li.qty }));
+  orderLineItems = (o?.items || []).map((li) => ({ itemId: li.itemId, variantId: li.variantId || null, itemName: li.itemName, price: li.price, qty: li.qty }));
   renderOrderItemLines();
   if (o) $('orderCustomerName').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
@@ -1143,16 +1225,28 @@ function renderOrderTotalsDisplay() {
     ` = total ${money(t.total)} · paid ${money(t.paid)} · <span class="${t.balance > 0 ? 'neg' : ''}">balance due ${money(t.balance)}</span>` +
     (editingOrderSaleInfo ? `<div class="hint">✓ ${money(editingOrderSaleInfo.total)} of that was paid via a sale rung up ${new Date(editingOrderSaleInfo.createdAt).toLocaleDateString()}.</div>` : '');
 }
+// Shows a variant picker the moment the typed name matches a variant-bearing catalog item —
+// same "match by exact name, then react" pattern consignment's stock-hint listener below uses.
+$('orderAddItemName').addEventListener('input', () => {
+  const match = items.find((it) => it.name === $('orderAddItemName').value.trim());
+  const hasVariants = !!(match && match.variants && match.variants.length);
+  $('orderAddItemVariantRow').hidden = !hasVariants;
+  if (hasVariants) $('orderAddItemVariant').innerHTML = match.variants.map((v) => `<option value="${v.id}">${esc(variantLabel(v.values))}</option>`).join('');
+});
 $('orderAddItemBtn').onclick = () => {
   const name = $('orderAddItemName').value.trim();
   const match = items.find((it) => it.name === name);
   if (!match) { $('orderAddItemName').focus(); toast('Pick an item from the list first'); return; }
+  const hasVariants = !!(match.variants && match.variants.length);
+  const variant = hasVariants ? match.variants.find((v) => v.id === $('orderAddItemVariant').value) : null;
   const qty = Math.max(1, Math.round(num($('orderAddItemQty').value)) || 1);
   const priceInput = $('orderAddItemPrice').value;
-  const price = priceInput === '' ? num(match.price) : Math.max(0, num(priceInput));
-  orderLineItems.push({ itemId: match.id, itemName: match.name, price, qty });
+  const defaultPrice = variant ? (variant.priceOverride ?? match.price) : match.price;
+  const price = priceInput === '' ? num(defaultPrice) : Math.max(0, num(priceInput));
+  const itemName = variant ? `${match.name} — ${variantLabel(variant.values)}` : match.name;
+  orderLineItems.push({ itemId: match.id, variantId: variant ? variant.id : null, itemName, price, qty });
   renderOrderItemLines();
-  $('orderAddItemName').value = ''; $('orderAddItemQty').value = '1'; $('orderAddItemPrice').value = ''; $('orderAddItemName').focus();
+  $('orderAddItemName').value = ''; $('orderAddItemQty').value = '1'; $('orderAddItemPrice').value = ''; $('orderAddItemVariantRow').hidden = true; $('orderAddItemName').focus();
 };
 $('orderShips').addEventListener('change', () => { $('orderShipFields').hidden = !$('orderShips').checked; renderOrderTotalsDisplay(); });
 $('orderShipCost').addEventListener('input', renderOrderTotalsDisplay);
@@ -1174,7 +1268,7 @@ $('orderSave').onclick = async () => {
     });
   } catch (e) { toast(e.message || 'Could not save order'); return; }
   if (existing) {
-    await api('POST', `/api/custom-orders/${saved.id}/items`, { items: orderLineItems.map((l) => ({ itemId: l.itemId, qty: l.qty, price: l.price })) });
+    await api('POST', `/api/custom-orders/${saved.id}/items`, { items: orderLineItems.map((l) => ({ itemId: l.itemId, variantId: l.variantId || null, qty: l.qty, price: l.price })) });
   }
   toast(existing ? 'Order updated' : 'Order saved');
   await loadCustomOrders();
@@ -1217,7 +1311,7 @@ async function checkoutOrder(o) {
   showTab('pos');
   for (const l of o.items) {
     ticket.push({
-      id: cid(), itemId: l.itemId, name: l.itemName, price: num(l.price), qty: num(l.qty),
+      id: cid(), itemId: l.itemId, variantId: l.variantId || null, name: l.itemName, price: num(l.price), qty: num(l.qty),
       taxRate: defaultLineTaxRate(tender), taxOverridden: false, discountType: null, discountValue: null,
     });
   }
@@ -1435,15 +1529,21 @@ function renderPosItems() {
   const list = eventFiltered.filter(it => !q || it.name.toLowerCase().includes(q) || (it.itemNo || '').includes(q));
   grid.innerHTML = '';
   for (const it of list) {
+    // A variant-bearing item's own stock is always 0 (never touched by variant sales — each
+    // combination tracks its own) — the tile's in-stock/low state has to look at the sum of its
+    // variants' stock instead, or it would always show as out-of-stock.
+    const hasVariants = !!(it.variants && it.variants.length);
+    const variantStockTotal = hasVariants ? it.variants.reduce((n, v) => n + num(v.stock), 0) : null;
     const qtyBrought = restrictedMap ? restrictedMap.get(it.id) : null;
     const remaining = qtyBrought != null ? Math.max(0, qtyBrought - (soldAtEvent.get(it.id) || 0)) : null;
-    const outOfStock = (remaining != null ? remaining : num(it.stock)) <= 0;
-    const low = remaining == null && isLow(it.stock, it.low);
-    const stLabel = remaining != null ? `${remaining} bringing here` : `${num(it.stock)} in stock`;
+    const stockForDisplay = remaining != null ? remaining : (hasVariants ? variantStockTotal : num(it.stock));
+    const outOfStock = stockForDisplay <= 0;
+    const low = remaining == null && (hasVariants ? it.variants.some((v) => isLow(v.stock, v.low)) : isLow(it.stock, it.low));
+    const stLabel = remaining != null ? `${remaining} bringing here` : `${stockForDisplay} in stock`;
     const btn = document.createElement('button'); btn.className = 'pos-item' + (outOfStock ? ' out' : '');
     btn.innerHTML = `<span class="nm"></span><span class="pr">${money(eventAdjustedPrice(it.price, ev))}</span><span class="st${low ? ' low' : ''}">${it.itemNo ? `#${it.itemNo} · ` : ''}${stLabel}</span>`;
     btn.querySelector('.nm').textContent = it.name;
-    btn.onclick = () => addToTicket(it);
+    btn.onclick = () => (it.variants && it.variants.length ? openVariantPickModal(it) : addToTicket(it));
     grid.appendChild(btn);
   }
   $('posItemsEmpty').hidden = eventFiltered.length > 0;
@@ -1484,10 +1584,39 @@ function lineTaxSplit(l, included) {
   if (included && rate > 0) { const sub = amt / (1 + rate); return { amt, sub, tax: amt - sub, rawAmt, discAmt }; }
   return { amt, sub: amt, tax: amt * rate, rawAmt, discAmt };
 }
-function addToTicket(it) {
-  const line = ticket.find(l => l.itemId === it.id);
+// A variant's display label is never stored — always derived from its values, same convention
+// as server/lib/variants.js's variantLabel().
+function variantLabel(values) { return (values || []).join(' / '); }
+
+let variantPickTarget = null;
+function openVariantPickModal(it) {
+  variantPickTarget = it;
+  $('variantPickTitle').textContent = `Pick a variant — ${it.name}`;
+  const ev = openEvent();
+  $('variantPickList').innerHTML = it.variants.map((v, i) => {
+    const out = num(v.stock) <= 0;
+    return `<button class="variant-pick-row${out ? ' out' : ''}" data-i="${i}"${out ? ' disabled' : ''}>
+      <span class="nm">${esc(variantLabel(v.values)) || '—'}</span>
+      <span class="pr">${money(eventAdjustedPrice(v.price, ev))}</span>
+      <span class="st${isLow(v.stock, v.low) ? ' low' : ''}">${num(v.stock)} in stock</span>
+    </button>`;
+  }).join('');
+  [...$('variantPickList').children].forEach((btn, i) => { btn.onclick = () => { addToTicket(it, it.variants[i]); closeVariantPickModal(); }; });
+  $('variantPickModal').hidden = false;
+}
+function closeVariantPickModal() { $('variantPickModal').hidden = true; variantPickTarget = null; }
+$('variantPickClose').onclick = closeVariantPickModal;
+$('variantPickModal').addEventListener('click', (e) => { if (e.target === $('variantPickModal')) closeVariantPickModal(); });
+
+function addToTicket(it, variant) {
+  const line = ticket.find(l => l.itemId === it.id && (l.variantId || null) === (variant ? variant.id : null));
   if (line) line.qty++;
-  else ticket.push({ id: cid(), itemId: it.id, name: it.name, price: eventAdjustedPrice(it.price, openEvent()), qty: 1, taxRate: defaultLineTaxRate(tender), taxOverridden: false, discountType: null, discountValue: null });
+  else ticket.push({
+    id: cid(), itemId: it.id, variantId: variant ? variant.id : null,
+    name: variant ? `${it.name} — ${variantLabel(variant.values)}` : it.name,
+    price: eventAdjustedPrice(variant ? variant.price : it.price, openEvent()),
+    qty: 1, taxRate: defaultLineTaxRate(tender), taxOverridden: false, discountType: null, discountValue: null,
+  });
   renderTicket();
 }
 function recalcTicketTotals() {
@@ -1626,11 +1755,21 @@ $('posSearch').addEventListener('keydown', (e) => {
   const typed = $('posSearch').value.trim();
   if (!typed) return;
   const match = posItemsList.find((it) => it.itemNo === typed);
-  if (!match) return; // not a recognized item number — leave it as a plain text filter
+  // A variant has its own scannable number too — a scan already identifies the exact
+  // combination, so it goes straight to the ticket with no picker in the way.
+  let variantMatch = null;
+  if (!match) {
+    for (const it of posItemsList) {
+      const v = (it.variants || []).find((v) => v.itemNo === typed);
+      if (v) { variantMatch = { item: it, variant: v }; break; }
+    }
+  }
+  if (!match && !variantMatch) return; // not a recognized number — leave it as a plain text filter
   e.preventDefault();
-  addToTicket(match);
+  if (variantMatch) addToTicket(variantMatch.item, variantMatch.variant);
+  else addToTicket(match);
   $('posSearch').value = ''; posSearch = ''; renderPosItems();
-  toast(`Added “${match.name}”`);
+  toast(`Added “${variantMatch ? `${variantMatch.item.name} — ${variantLabel(variantMatch.variant.values)}` : match.name}”`);
 });
 $('received').addEventListener('input', recalcTicketTotals);
 $('posCustomToggle').onclick = () => { const show = $('posCustomRow').hidden; $('posCustomRow').hidden = !show; $('posCustomAddRow').hidden = !show; if (show) $('posCustomName').focus(); };
@@ -1656,7 +1795,7 @@ $('checkout').onclick = async () => {
     eventId: ev?.id || null, test: testMode, taxIncluded: eventTaxIncluded(ev, tender),
     // `promo` lines (recomputePromoLines, in renderTicket) are preview-only — the server
     // recomputes "buy X get Y free" itself, authoritatively, from the real lines below.
-    lines: ticket.filter(l => !l.promo).map(l => ({ itemId: l.itemId, name: l.name, price: l.price, qty: l.qty, taxRate: num(l.taxRate), discountType: l.discountType || null, discountValue: l.discountValue || null })),
+    lines: ticket.filter(l => !l.promo).map(l => ({ itemId: l.itemId, variantId: l.variantId || null, name: l.name, price: l.price, qty: l.qty, taxRate: num(l.taxRate), discountType: l.discountType || null, discountValue: l.discountValue || null })),
     tender, received,
     cardProcessorId: tender !== 'cash' ? ($('cardProcessor').value || null) : null,
     customOrderId: checkoutOrderId,
@@ -2256,16 +2395,34 @@ try { $('evTagsBarcode').value = loadTagCodeMode(); } catch {}
 $('evTagsFormat').onchange = () => { try { localStorage.setItem('workshopPos.tagsFormat', $('evTagsFormat').value); } catch {} renderTagsHint('evTagsFormat', 'evTagsHint'); };
 $('evTagsBarcode').onchange = () => saveTagCodeMode($('evTagsBarcode').value);
 renderTagsHint('evTagsFormat', 'evTagsHint');
-function tagInnerHtml(it, i, mode, booth) {
+// Same shared-preference pattern as the barcode mode above, across the same three entry points.
+// Only meaningful once a logo is actually uploaded (Settings → Branding) — until then the
+// checkbox is disabled rather than silently printing nothing when checked.
+function loadTagLogoPref() { try { return localStorage.getItem('workshopPos.tagsLogo') === '1'; } catch { return false; } }
+function saveTagLogoPref(on) { try { localStorage.setItem('workshopPos.tagsLogo', on ? '1' : '0'); } catch {} }
+function refreshTagLogoCheckboxes() {
+  const pref = loadTagLogoPref();
+  for (const id of ['evTagsLogo', 'itemTagLogo', 'bulkTagLogo']) {
+    $(id).checked = pref && !!branding.logo;
+    $(id).disabled = !branding.logo;
+    $(id + 'Wrap').title = branding.logo ? '' : 'Upload a logo in Settings → Branding first';
+  }
+}
+['evTagsLogo', 'itemTagLogo', 'bulkTagLogo'].forEach((id) => $(id).onchange = () => saveTagLogoPref($(id).checked));
+// Not called here — `branding` (below) hasn't loaded yet this early in boot. applyBranding()
+// calls it once loadBranding() resolves, which happens before the app becomes usable.
+function tagInnerHtml(it, i, mode, booth, logo) {
   let idHtml = '';
   if (mode === 'barcode' && it.itemNo) idHtml = `<svg class="tag-barcode" id="tag-bc-${i}"></svg><div class="tag-no">${esc(it.itemNo)}</div>`;
   else if (mode === 'qr' && it.itemNo) idHtml = `<div class="tag-qr" id="tag-qr-${i}"></div><div class="tag-no">${esc(it.itemNo)}</div>`;
   else if (it.itemNo) idHtml = `<div class="tag-no">#${esc(it.itemNo)}</div>`;
-  return `<div class="tag-name">${esc(it.name)}</div><div class="tag-price">${money(num(it.price))}</div>${idHtml}${booth ? `<div class="tag-booth">Booth ${esc(booth)}</div>` : ''}`;
+  const logoHtml = logo && branding.logo ? `<img class="tag-logo" src="${branding.logo}">` : '';
+  return `${logoHtml}<div class="tag-name">${esc(it.name)}</div><div class="tag-price">${money(num(it.price))}</div>${idHtml}${booth ? `<div class="tag-booth">Booth ${esc(booth)}</div>` : ''}`;
 }
-function printPriceTags(tagItems, rawMode, booth, templateId) {
+function printPriceTags(tagItems, rawMode, booth, templateId, logo) {
   const tpl = AVERY_TEMPLATES[templateId];
   const mode = tpl.noBarcode ? 'none' : rawMode;
+  const showLogo = logo && !!branding.logo;
   printFromCard('printing-price-tags', 'priceTagsCard', () => {
     $('priceTagsCard').querySelector('.print-credit').style.display = tpl.cols ? 'none' : '';
     if (tpl.cols) {
@@ -2276,11 +2433,11 @@ function printPriceTags(tagItems, rawMode, booth, templateId) {
       const tagClass = `price-tag avery${tpl.shape === 'round' ? ' round' : ''}${tpl.compact ? ' compact' : ''}`;
       $('priceTagsGrid').innerHTML = sheets.map((sheetItems, si) => `
         <div class="avery-sheet" style="grid-template-columns:repeat(${tpl.cols},${tpl.labelW}in);grid-template-rows:repeat(${tpl.rows},${tpl.labelH}in);column-gap:${(tpl.colPitch - tpl.labelW).toFixed(4)}in;row-gap:${(tpl.rowPitch - tpl.labelH).toFixed(4)}in;padding:${tpl.marginTop}in 0 0 ${tpl.marginLeft}in">
-          ${sheetItems.map((it, j) => `<div class="${tagClass}">${tagInnerHtml(it, si * perSheet + j, mode, booth)}</div>`).join('')}
+          ${sheetItems.map((it, j) => `<div class="${tagClass}">${tagInnerHtml(it, si * perSheet + j, mode, booth, showLogo)}</div>`).join('')}
         </div>`).join('');
     } else {
       $('priceTagsGrid').className = 'tag-grid';
-      $('priceTagsGrid').innerHTML = tagItems.map((it, i) => `<div class="price-tag cutout">${tagInnerHtml(it, i, mode, booth)}</div>`).join('');
+      $('priceTagsGrid').innerHTML = tagItems.map((it, i) => `<div class="price-tag cutout">${tagInnerHtml(it, i, mode, booth, showLogo)}</div>`).join('');
     }
     if (mode === 'barcode' && window.JsBarcode) {
       tagItems.forEach((it, i) => {
@@ -2310,26 +2467,40 @@ function printPriceTags(tagItems, rawMode, booth, templateId) {
 // what includes an item (blank/0 skips it). evTagQty is keyed by item id so it survives
 // re-renders from searching; it's reset to empty each time a different event is opened for
 // editing (loadEventFormExtras), and self-prunes ids no longer in evPickerItems.
-let evTagQty = new Map(); // itemId -> qty
+// A key is the bare item id for a plain item, or "itemId:variantId" for one of its variant
+// combinations — so an item with no variants behaves exactly as before (bare id, one row),
+// while a variant-bearing item gets one row per combination, each tracked separately.
+// Built from the full/editor item shape (/api/items/full), whose variants carry the raw,
+// nullable priceOverride rather than an already-resolved price (unlike the public Sell-page
+// shape) — resolved the same way everywhere here: priceOverride ?? the item's own price.
+function tagRowsFor(it) {
+  return it.variants && it.variants.length
+    ? it.variants.map((v) => ({ key: `${it.id}:${v.id}`, label: `${it.name} — ${variantLabel(v.values)}`, price: v.priceOverride ?? it.price, itemNo: v.itemNo }))
+    : [{ key: it.id, label: it.name, price: it.price, itemNo: it.itemNo }];
+}
+let evTagQty = new Map(); // key (see tagRowsFor) -> qty
 let evTagSearch = '';
 function renderEvTagList() {
-  for (const id of [...evTagQty.keys()]) if (!evPickerItems.some((it) => it.id === id)) evTagQty.delete(id);
+  const validKeys = new Set(evPickerItems.flatMap((it) => tagRowsFor(it).map((r) => r.key)));
+  for (const key of [...evTagQty.keys()]) if (!validKeys.has(key)) evTagQty.delete(key);
   const box = $('evTagList');
   const q = evTagSearch.trim().toLowerCase();
   const list = evPickerItems.filter((it) => !q || it.name.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
   box.innerHTML = '';
   for (const it of list) {
-    const row = document.createElement('div'); row.className = 'ev-item-row';
-    row.innerHTML = `<span style="flex:1"></span><input type="number" class="in-tiny ev-item-qty" min="1" step="1" placeholder="qty">`;
-    row.querySelector('span').textContent = `${it.name} · ${money(eventAdjustedPrice(it.price, { priceAdjustPct: $('evPriceAdjustPct').value }))}`;
-    const qtyIn = row.querySelector('.ev-item-qty');
-    qtyIn.value = evTagQty.has(it.id) ? evTagQty.get(it.id) : '';
-    qtyIn.oninput = () => {
-      const v = Math.max(0, Math.round(num(qtyIn.value)) || 0);
-      if (v > 0) evTagQty.set(it.id, v); else evTagQty.delete(it.id);
-      updateEvTagCount();
-    };
-    box.appendChild(row);
+    for (const r of tagRowsFor(it)) {
+      const row = document.createElement('div'); row.className = 'ev-item-row';
+      row.innerHTML = `<span style="flex:1"></span><input type="number" class="in-tiny ev-item-qty" min="1" step="1" placeholder="qty">`;
+      row.querySelector('span').textContent = `${r.label} · ${money(eventAdjustedPrice(r.price, { priceAdjustPct: $('evPriceAdjustPct').value }))}`;
+      const qtyIn = row.querySelector('.ev-item-qty');
+      qtyIn.value = evTagQty.has(r.key) ? evTagQty.get(r.key) : '';
+      qtyIn.oninput = () => {
+        const v = Math.max(0, Math.round(num(qtyIn.value)) || 0);
+        if (v > 0) evTagQty.set(r.key, v); else evTagQty.delete(r.key);
+        updateEvTagCount();
+      };
+      box.appendChild(row);
+    }
   }
   if (!list.length) box.innerHTML = '<div class="hint">No items match.</div>';
   updateEvTagCount();
@@ -2346,15 +2517,15 @@ $('evTagClear').onclick = () => { evTagQty.clear(); renderEvTagList(); };
 $('evPriceAdjustPct').addEventListener('input', renderEvTagList);
 $('evPrintTags').onclick = () => {
   if (!evTagQty.size) { toast('Type a quantity for at least one item first'); return; }
-  const byId = new Map(evPickerItems.map((it) => [it.id, it]));
+  const rowsByKey = new Map(evPickerItems.flatMap(tagRowsFor).map((r) => [r.key, r]));
   const evForPricing = { priceAdjustPct: $('evPriceAdjustPct').value };
   const tagItems = [];
-  for (const [id, qty] of evTagQty) {
-    const it = byId.get(id);
-    if (!it) continue;
-    for (let i = 0; i < qty; i++) tagItems.push({ name: it.name, price: eventAdjustedPrice(it.price, evForPricing), itemNo: it.itemNo });
+  for (const [key, qty] of evTagQty) {
+    const r = rowsByKey.get(key);
+    if (!r) continue;
+    for (let i = 0; i < qty; i++) tagItems.push({ name: r.label, price: eventAdjustedPrice(r.price, evForPricing), itemNo: r.itemNo });
   }
-  printPriceTags(tagItems, $('evTagsBarcode').value, $('evTagsBooth').value.trim(), $('evTagsFormat').value);
+  printPriceTags(tagItems, $('evTagsBarcode').value, $('evTagsBooth').value.trim(), $('evTagsFormat').value, $('evTagsLogo').checked);
 };
 // Items tab: print one item's tag — same options as the event flow (format/barcode/booth
 // preferences are shared via the same localStorage keys), plus how many copies to print, since
@@ -2363,6 +2534,9 @@ let itemTagTarget = null;
 function openItemTagModal(it) {
   itemTagTarget = it;
   $('itemTagTitle').textContent = `Print labels — ${it.name}`;
+  const hasVariants = !!(it.variants && it.variants.length);
+  $('itemTagVariantWrap').hidden = !hasVariants;
+  if (hasVariants) $('itemTagVariant').innerHTML = it.variants.map((v) => `<option value="${v.id}">${esc(variantLabel(v.values))}</option>`).join('');
   $('itemTagFormat').innerHTML = $('evTagsFormat').innerHTML;
   try { $('itemTagFormat').value = localStorage.getItem('workshopPos.tagsFormat') || 'plain'; } catch {}
   try { $('itemTagBarcode').value = loadTagCodeMode(); } catch {}
@@ -2379,8 +2553,13 @@ $('itemTagModal').addEventListener('click', (e) => { if (e.target === $('itemTag
 $('itemTagPrint').onclick = () => {
   if (!itemTagTarget) return;
   const copies = Math.max(1, Math.round(num($('itemTagCopies').value)) || 1);
-  const tagItems = Array.from({ length: copies }, () => ({ name: itemTagTarget.name, price: itemTagTarget.price, itemNo: itemTagTarget.itemNo }));
-  printPriceTags(tagItems, $('itemTagBarcode').value, $('itemTagBooth').value.trim(), $('itemTagFormat').value);
+  const hasVariants = !!(itemTagTarget.variants && itemTagTarget.variants.length);
+  const variant = hasVariants ? itemTagTarget.variants.find((v) => v.id === $('itemTagVariant').value) : null;
+  const name = variant ? `${itemTagTarget.name} — ${variantLabel(variant.values)}` : itemTagTarget.name;
+  const price = variant ? (variant.priceOverride ?? itemTagTarget.price) : itemTagTarget.price;
+  const itemNo = variant ? variant.itemNo : itemTagTarget.itemNo;
+  const tagItems = Array.from({ length: copies }, () => ({ name, price, itemNo }));
+  printPriceTags(tagItems, $('itemTagBarcode').value, $('itemTagBooth').value.trim(), $('itemTagFormat').value, $('itemTagLogo').checked);
   closeItemTagModal();
 };
 // Items tab: "Print labels" card at the bottom — pick any number of items and how many of
@@ -2394,23 +2573,26 @@ try { $('bulkTagFormat').value = localStorage.getItem('workshopPos.tagsFormat') 
 try { $('bulkTagBarcode').value = loadTagCodeMode(); } catch {}
 renderTagsHint('bulkTagFormat', 'bulkTagHint');
 function renderBulkTagList() {
-  for (const id of [...bulkTagQty.keys()]) if (!items.some((it) => it.id === id)) bulkTagQty.delete(id);
+  const validKeys = new Set(items.flatMap(tagRowsFor).map((r) => r.key));
+  for (const key of [...bulkTagQty.keys()]) if (!validKeys.has(key)) bulkTagQty.delete(key);
   const box = $('bulkTagList');
   const q = bulkTagSearch.trim().toLowerCase();
   const list = items.filter((it) => !q || it.name.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
   box.innerHTML = '';
   for (const it of list) {
-    const row = document.createElement('div'); row.className = 'ev-item-row';
-    row.innerHTML = `<span style="flex:1"></span><input type="number" class="in-tiny ev-item-qty" min="1" step="1" placeholder="qty">`;
-    row.querySelector('span').textContent = `${it.name} · ${money(it.price)}`;
-    const qtyIn = row.querySelector('.ev-item-qty');
-    qtyIn.value = bulkTagQty.has(it.id) ? bulkTagQty.get(it.id) : '';
-    qtyIn.oninput = () => {
-      const v = Math.max(0, Math.round(num(qtyIn.value)) || 0);
-      if (v > 0) bulkTagQty.set(it.id, v); else bulkTagQty.delete(it.id);
-      updateBulkTagCount();
-    };
-    box.appendChild(row);
+    for (const r of tagRowsFor(it)) {
+      const row = document.createElement('div'); row.className = 'ev-item-row';
+      row.innerHTML = `<span style="flex:1"></span><input type="number" class="in-tiny ev-item-qty" min="1" step="1" placeholder="qty">`;
+      row.querySelector('span').textContent = `${r.label} · ${money(r.price)}`;
+      const qtyIn = row.querySelector('.ev-item-qty');
+      qtyIn.value = bulkTagQty.has(r.key) ? bulkTagQty.get(r.key) : '';
+      qtyIn.oninput = () => {
+        const v = Math.max(0, Math.round(num(qtyIn.value)) || 0);
+        if (v > 0) bulkTagQty.set(r.key, v); else bulkTagQty.delete(r.key);
+        updateBulkTagCount();
+      };
+      box.appendChild(row);
+    }
   }
   if (!list.length) box.innerHTML = '<div class="hint">No items match.</div>';
   updateBulkTagCount();
@@ -2426,14 +2608,14 @@ $('bulkTagBarcode').onchange = () => saveTagCodeMode($('bulkTagBarcode').value);
 $('bulkTagClear').onclick = () => { bulkTagQty.clear(); renderBulkTagList(); };
 $('bulkTagPrint').onclick = () => {
   if (!bulkTagQty.size) { toast('Type a quantity for at least one item first'); return; }
-  const byId = new Map(items.map((it) => [it.id, it]));
+  const rowsByKey = new Map(items.flatMap(tagRowsFor).map((r) => [r.key, r]));
   const tagItems = [];
-  for (const [id, qty] of bulkTagQty) {
-    const it = byId.get(id);
-    if (!it) continue;
-    for (let i = 0; i < qty; i++) tagItems.push({ name: it.name, price: it.price, itemNo: it.itemNo });
+  for (const [key, qty] of bulkTagQty) {
+    const r = rowsByKey.get(key);
+    if (!r) continue;
+    for (let i = 0; i < qty; i++) tagItems.push({ name: r.label, price: r.price, itemNo: r.itemNo });
   }
-  printPriceTags(tagItems, $('bulkTagBarcode').value, $('bulkTagBooth').value.trim(), $('bulkTagFormat').value);
+  printPriceTags(tagItems, $('bulkTagBarcode').value, $('bulkTagBooth').value.trim(), $('bulkTagFormat').value, $('bulkTagLogo').checked);
 };
 $('evEnd').onclick = async () => {
   const existing = editingEventId ? events.find(e => e.id === editingEventId) : null;
@@ -2587,6 +2769,10 @@ function buildPartnerCard(p) {
       <div><label>Price ($)</label><input class="cnItemPrice" type="number" min="0" step="0.01" placeholder="auto"></div>
       <div style="display:flex;align-items:flex-end"><button class="btn sm cnItemAdd" style="width:100%">+ Send inventory</button></div>
     </div>
+    <div class="row r2 cnItemVariantRow" hidden style="margin-top:8px">
+      <div><label>Variant</label><select class="cnItemVariant"></select></div>
+      <div></div>
+    </div>
     <div class="hint cnItemStockHint" style="margin-top:4px"></div>`;
   card.querySelector('h2').textContent = p.name || 'Unnamed partner';
   card.querySelector('.hint').textContent = `${p.commissionPct}% commission to them${p.contact ? ' · ' + p.contact : ''}`;
@@ -2600,22 +2786,29 @@ function buildPartnerCard(p) {
   };
   refreshPartnerItems(p, card);
   const nameIn = card.querySelector('.cnItemName'), stockHint = card.querySelector('.cnItemStockHint');
+  const variantRow = card.querySelector('.cnItemVariantRow'), variantSel = card.querySelector('.cnItemVariant');
   nameIn.addEventListener('input', () => {
     const match = items.find((it) => it.name === nameIn.value.trim());
-    stockHint.textContent = match ? `${num(match.stock)} in stock · catalog price ${money(match.price)} (imported automatically — type a different price below to override)` : '';
+    const hasVariants = !!(match && match.variants && match.variants.length);
+    variantRow.hidden = !hasVariants;
+    if (hasVariants) variantSel.innerHTML = match.variants.map((v) => `<option value="${v.id}">${esc(variantLabel(v.values))}</option>`).join('');
+    stockHint.textContent = match && !hasVariants ? `${num(match.stock)} in stock · catalog price ${money(match.price)} (imported automatically — type a different price below to override)` : '';
   });
   card.querySelector('.cnItemAdd').onclick = async () => {
     const name = card.querySelector('.cnItemName').value.trim();
     const match = items.find((it) => it.name === name);
     if (!match) { card.querySelector('.cnItemName').focus(); toast('Pick an item from the list first'); return; }
+    const hasVariants = !!(match.variants && match.variants.length);
+    const variant = hasVariants ? match.variants.find((v) => v.id === variantSel.value) : null;
     const qty = Math.max(1, Math.round(num(card.querySelector('.cnItemQty').value)) || 1);
     const priceInput = card.querySelector('.cnItemPrice').value;
     const price = priceInput === '' ? undefined : Math.max(0, num(priceInput));
+    const name2 = variant ? `${match.name} — ${variantLabel(variant.values)}` : match.name;
     let r;
-    try { r = await api('POST', '/api/consignment/items', { partnerId: p.id, itemId: match.id, name: match.name, qtySent: qty, price }); }
+    try { r = await api('POST', '/api/consignment/items', { partnerId: p.id, itemId: match.id, variantId: variant ? variant.id : null, name: name2, qtySent: qty, price }); }
     catch (e) { toast(e.message || 'Could not send that inventory'); return; }
-    card.querySelector('.cnItemName').value = ''; card.querySelector('.cnItemQty').value = '1'; card.querySelector('.cnItemPrice').value = ''; stockHint.textContent = '';
-    toast(`Sent ${r.qtySent} “${match.name}”`);
+    card.querySelector('.cnItemName').value = ''; card.querySelector('.cnItemQty').value = '1'; card.querySelector('.cnItemPrice').value = ''; stockHint.textContent = ''; variantRow.hidden = true;
+    toast(`Sent ${r.qtySent} “${name2}”`);
     refreshPartnerItems(p, card);
     await Promise.all([loadItems(), loadPosItems()]);
     refreshItemNameList();
@@ -3476,6 +3669,7 @@ function applyBranding() {
   if (branding.logo) $('loginBrandLogo').src = branding.logo;
   fillLetterhead('packingLetterhead', 'packingLetterheadLogo', 'packingLetterheadName');
   fillLetterhead('poLetterhead', 'poLetterheadLogo', 'poLetterheadName');
+  refreshTagLogoCheckboxes();
 }
 function renderBrandSwatches() {
   const cur = ($('brandAccentInput').value || '').toLowerCase();
@@ -4046,7 +4240,7 @@ $('releaseNotesModal').addEventListener('click', e => { if (e.target === $('rele
 const HELP_SECTIONS = [
   { title: 'Calculator', body: 'Price an item from its materials, labor, and overhead, plus a markup/margin/multiplier. "Resale" items (bought ready-made) skip straight to a cost and sale price instead. Save an item here before it can be sold. The Pricing card\'s "Buy X get Y free" option sets up a promo for the item — of itself (e.g. buy 2 get 1 free) or of a different item (e.g. a free cookie with a coffee) — that\'s applied automatically on the Sell page once enough is in the ticket, no code needed at the register.' },
   { title: 'Materials', body: 'Your material library — enter a price once and every item using it recalculates when the price changes. Keep stock here up to date for low-stock warnings.' },
-  { title: 'Items', body: 'Every saved item, its current cost/price, and stock. Tag items with categories for charity rules and event item-scoping, and mark one "not for shows" to keep it off the Sell page at any event. Price tags (an item\'s "Labels" button, or printed in bulk from the Sell/Events pages) can include a barcode, or a QR code a customer can scan with their phone to see the name and price — pick which from the tag-printing options, or print with neither.' },
+  { title: 'Items', body: 'Every saved item, its current cost/price, and stock. Tag items with categories for charity rules and event item-scoping, and mark one "not for shows" to keep it off the Sell page at any event. An item can also have variants — your own dimensions (e.g. Color, Size) combined into every combination, each with its own stock and an optional price override — set up in the Calculator tab\'s Variants card; a variant-bearing item is sold, tagged, ordered, and consigned by the specific combination, not the item as a whole. Price tags (an item\'s "Labels" button, or printed in bulk from the Sell/Events pages) can include a barcode, or a QR code a customer can scan with their phone to see the name and price — pick which from the tag-printing options, or print with neither — and optionally your logo (set one up in Settings → Branding first).' },
   { title: 'Custom Orders', body: 'Made-to-order or custom pieces tracked from request to pickup (or shipment), separate from the regular catalog and event inventory. Its "Check out this order" button loads the order onto the Sell page ticket to ring up the actual sale.' },
   { title: 'Consignment', body: 'Inventory placed with a shop or gallery, picked from your regular item catalog — sending it to a partner comes out of that item’s stock right away, same as a sale (admin/manager only). Its price is imported from the item automatically but can be changed per send. "Sent" and "Sold" are editable right in each partner’s table — update them directly for a rotation or a batch of sales, no per-item screen needed. Each partner, and a running total across all of them at the top of the tab, shows how much you’re owed so far (sold × price, after commission) and the cost/retail value of what’s still on their shelf. Removing an entry adds whatever’s still unsold back to your stock. May not be included on every plan.' },
   { title: 'Sell', body: 'Ring up sales, tag them to an open event, and optionally email a receipt — add a customer’s email at checkout and they’ll also get a one-click link to opt into hearing about future fairs, added to your mailing list. Works offline too: a sale made with no connection queues up and syncs once you’re back online.' },
@@ -4068,6 +4262,7 @@ $('imageLightboxClose').onclick = closeImageLightbox;
 $('imageLightbox').addEventListener('click', e => { if (e.target === $('imageLightbox')) closeImageLightbox(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('imageLightbox').hidden) closeImageLightbox(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('itemTagModal').hidden) closeItemTagModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('variantPickModal').hidden) closeVariantPickModal(); });
 
 // ---------- Boot ----------
 (async function boot() {

@@ -110,6 +110,26 @@
           <textarea id="itemNotes" rows="2" style="width:100%;resize:vertical;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink)"></textarea>
         </div>
 
+        <div class="card" id="variantsCard">
+          <h2>Variants</h2>
+          <div class="help">
+            Define your own variant dimensions — e.g. <b>Color</b> with values <b>Red, Blue</b> — then generate every
+            combination. Each one tracks its own stock and, optionally, its own price.
+          </div>
+          <table class="erow-table">
+            <thead><tr><th>Dimension</th><th>Values (comma-separated)</th><th></th></tr></thead>
+            <tbody id="variantDims"></tbody>
+          </table>
+          <div class="btn-row">
+            <button class="btn" id="addVariantDim" type="button">+ Add dimension</button>
+            <button class="btn" id="genVariants" type="button">Generate combinations</button>
+          </div>
+          <table class="erow-table" style="margin-top:14px">
+            <thead><tr><th>Combination</th><th>Stock</th><th>Low stock at</th><th>Price override</th><th></th></tr></thead>
+            <tbody id="variantCombos"></tbody>
+          </table>
+        </div>
+
         <div class="card" id="resaleCard" hidden>
           <h2>Resale pricing</h2>
           <div class="help">For items you buy ready-made and resell as-is — enter what you paid and what you charge directly, skipping the materials/labor/markup calculation below.</div>
@@ -299,6 +319,7 @@
         <div><label for="bulkTagBooth">Booth # (optional)</label><input id="bulkTagBooth" placeholder="e.g. 12"></div>
         <div><label for="bulkTagBarcode">Code on tag</label><select id="bulkTagBarcode"><option value="barcode">Barcode</option><option value="qr">QR code</option><option value="none">None</option></select></div>
       </div>
+      <label class="chk-field" id="bulkTagLogoWrap"><input type="checkbox" id="bulkTagLogo"><span>Include your logo</span></label>
       <div class="hint" id="bulkTagHint" style="margin-top:4px"></div>
       <div class="btn-row">
         <button class="btn primary sm" id="bulkTagPrint">Print labels</button>
@@ -349,6 +370,10 @@
           <div><label for="orderAddItemQty">Qty</label><input id="orderAddItemQty" type="number" min="1" step="1" value="1"></div>
           <div><label for="orderAddItemPrice">Price ($)</label><input id="orderAddItemPrice" type="number" min="0" step="0.01" placeholder="auto"></div>
           <div style="display:flex;align-items:flex-end"><button class="btn sm" id="orderAddItemBtn" style="width:100%">+ Add</button></div>
+        </div>
+        <div id="orderAddItemVariantRow" class="row r2" hidden style="margin-top:8px">
+          <div><label for="orderAddItemVariant">Variant</label><select id="orderAddItemVariant"></select></div>
+          <div></div>
         </div>
         <datalist id="itemNameList"></datalist>
         <div id="orderItemLines" style="margin-top:10px"></div>
@@ -506,6 +531,7 @@
           <div><label for="evTagsBooth">Booth # (optional)</label><input id="evTagsBooth" placeholder="e.g. 12"></div>
           <div><label for="evTagsBarcode">Code on tag</label><select id="evTagsBarcode"><option value="barcode">Barcode</option><option value="qr">QR code</option><option value="none">None</option></select></div>
         </div>
+        <label class="chk-field" id="evTagsLogoWrap"><input type="checkbox" id="evTagsLogo"><span>Include your logo</span></label>
         <div class="hint" id="evTagsHint" style="margin-top:4px"></div>
         <div class="btn-row" style="margin-top:10px">
           <button class="btn primary sm" id="evPrintTags">Print labels</button>
@@ -1073,6 +1099,7 @@
         <h2 style="margin:0" id="itemTagTitle">Print price tag</h2>
         <button class="icon-btn" id="itemTagClose" title="Close">×</button>
       </div>
+      <div id="itemTagVariantWrap" hidden><label for="itemTagVariant">Variant</label><select id="itemTagVariant"></select></div>
       <div><label for="itemTagFormat">Label sheet</label><select id="itemTagFormat"></select></div>
       <div class="hint" id="itemTagHint" style="margin-top:4px"></div>
       <div class="row r3" style="margin-top:12px">
@@ -1080,10 +1107,21 @@
         <div><label for="itemTagBooth">Booth # (optional)</label><input id="itemTagBooth" placeholder="e.g. 12"></div>
         <div><label for="itemTagBarcode">Code on tag</label><select id="itemTagBarcode"><option value="barcode">Barcode</option><option value="qr">QR code</option><option value="none">None</option></select></div>
       </div>
+      <label class="chk-field" id="itemTagLogoWrap"><input type="checkbox" id="itemTagLogo"><span>Include your logo</span></label>
       <div class="btn-row" style="margin-top:16px">
         <button class="btn primary sm" id="itemTagPrint">Print</button>
         <button class="btn sm" id="itemTagCancel">Cancel</button>
       </div>
+    </div>
+  </div>
+
+  <div class="modal" id="variantPickModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" style="max-width:420px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h2 style="margin:0" id="variantPickTitle">Pick a variant</h2>
+        <button class="icon-btn" id="variantPickClose" title="Close">×</button>
+      </div>
+      <div id="variantPickList"></div>
     </div>
   </div>
 </div>

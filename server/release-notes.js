@@ -15,6 +15,20 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.12.0',
+    date: '2026-12-05',
+    notes: [
+      'Items can now have variants — define your own dimensions (e.g. Color: Red, Blue; Size: S, M, L) in the Calculator tab and generate every combination, each tracked with its own stock and, optionally, its own price. Variants work everywhere an item does: pick one on the Sell page (or scan its own barcode directly), send a specific one to a consignment partner, add one to a Custom Order, or print a price tag for it.',
+    ],
+  },
+  {
+    version: '2.11.0',
+    date: '2026-12-04',
+    notes: [
+      'Price tags can now optionally include your logo — a checkbox next to the other tag-printing options, on any of the three ways to print them (a single item, an event, or a bulk batch). Upload a logo first in Settings → Branding; the checkbox stays off until one is set.',
+    ],
+  },
+  {
     version: '2.10.2',
     date: '2026-12-03',
     notes: [
