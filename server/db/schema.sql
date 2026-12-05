@@ -107,7 +107,13 @@ CREATE TABLE IF NOT EXISTS items (
   -- trusted from the client, the same way every other pricing figure here is authoritative.
   promo_buy_qty INTEGER,
   promo_get_qty INTEGER,
-  promo_free_item_id TEXT REFERENCES items(id) ON DELETE SET NULL
+  promo_free_item_id TEXT REFERENCES items(id) ON DELETE SET NULL,
+  -- User-defined variant dimensions (e.g. [{"name":"Color","values":["Red","Blue"]}]) — not a
+  -- preset list, whatever the shop types. Denormalized on purpose, same reasoning as
+  -- materials_json above: it's just structure for the item editor to regenerate the
+  -- combination matrix from, never read at checkout. The actual sellable combinations, each
+  -- with its own stock, live in item_variants below.
+  variant_groups_json TEXT NOT NULL DEFAULT '[]'
 );
 
 -- A single item can belong to several categories (e.g. both "Jewelry" and "Military") —
@@ -119,6 +125,29 @@ CREATE TABLE IF NOT EXISTS item_categories (
   category TEXT NOT NULL,
   PRIMARY KEY (item_id, category)
 );
+
+-- One row per actual sellable variant combination (e.g. Color=Red, Size=S) of an item whose
+-- variant_groups_json (above) defines the dimensions. values_json is an ordered array of the
+-- chosen value per dimension, in variant_groups_json's own order (e.g. ["Red","S"]) — there's
+-- no separate label column; a display label is always derived by zipping values_json with the
+-- parent item's dimension names wherever it's shown, never stored. stock/low/price_override
+-- mirror items.stock/low/override's own shape exactly: independently tracked per combination,
+-- never rolled into the parent item's own stock. price_override NULL means this combination
+-- just sells at the item's own price. item_no is this variant's own scannable code, unique
+-- across both this table and items.item_no (see server/lib/ids.js#genItemNo) so a scan can
+-- never be ambiguous between an item and a variant.
+CREATE TABLE IF NOT EXISTS item_variants (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL REFERENCES items(id),
+  values_json TEXT NOT NULL DEFAULT '[]',
+  item_no TEXT UNIQUE,
+  price_override REAL,
+  stock REAL NOT NULL DEFAULT 0,
+  low REAL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_item_variants_item ON item_variants(item_id);
 
 -- User-managed named tax rate presets (Settings), one-time-fill convenience for the event
 -- form's state field — not a built-in nationwide rate table (real local rates vary by city/
@@ -360,6 +389,10 @@ CREATE TABLE IF NOT EXISTS consignment_items (
   id TEXT PRIMARY KEY,
   partner_id TEXT NOT NULL REFERENCES consignment_partners(id),
   item_id TEXT REFERENCES items(id),
+  -- The specific variant combination sent out, if the linked item has variants. Nulled (not
+  -- cascade-deleted) if that variant is later removed — same reasoning as item_id just above:
+  -- this row keeps its own name/price/cost snapshot regardless.
+  variant_id TEXT REFERENCES item_variants(id),
   name TEXT NOT NULL DEFAULT '',
   qty_sent INTEGER NOT NULL DEFAULT 0,
   qty_sold INTEGER NOT NULL DEFAULT 0,
@@ -446,6 +479,10 @@ CREATE TABLE IF NOT EXISTS custom_order_items (
   id TEXT PRIMARY KEY,
   order_id TEXT NOT NULL REFERENCES custom_orders(id),
   item_id TEXT REFERENCES items(id),
+  -- The specific variant combination ordered, if the linked item has variants. Nulled (not
+  -- cascade-deleted) if that variant is later removed — same reasoning as item_id just above:
+  -- this line keeps its own item_name/price snapshot regardless.
+  variant_id TEXT REFERENCES item_variants(id),
   item_name TEXT NOT NULL,
   price REAL NOT NULL DEFAULT 0,
   qty REAL NOT NULL DEFAULT 1,

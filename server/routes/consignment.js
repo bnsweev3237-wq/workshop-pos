@@ -3,6 +3,7 @@ const db = require('../db');
 const { uid } = require('../lib/ids');
 const { requireEventManage, requireManageItems } = require('../middleware/auth');
 const { requireFeature } = require('../lib/license');
+const { variantLabel } = require('../lib/variants');
 
 const router = express.Router();
 // Same roles as custom orders/event management (including lead), plus the 'consignment'
@@ -17,9 +18,16 @@ router.use(requireEventManage, requireFeature('consignment'));
 
 const toPartner = (r) => ({ id: r.id, name: r.name, contact: r.contact, commissionPct: r.commission_pct, createdAt: r.created_at });
 const toItem = (r) => ({
-  id: r.id, partnerId: r.partner_id, itemId: r.item_id, name: r.name, qtySent: r.qty_sent, qtySold: r.qty_sold,
+  id: r.id, partnerId: r.partner_id, itemId: r.item_id, variantId: r.variant_id, name: r.name, qtySent: r.qty_sent, qtySold: r.qty_sold,
   dateSent: r.date_sent, notes: r.notes, price: r.price, cost: r.cost,
 });
+// Wherever a consignment row's stock needs adjusting, it targets the variant it was sent from
+// if it has one, never the parent item's own stock — same independence as checkout.
+function adjustStock(row, delta) {
+  if (!delta) return;
+  if (row.variant_id) db.prepare('UPDATE item_variants SET stock = stock + ? WHERE id = ?').run(delta, row.variant_id);
+  else if (row.item_id) db.prepare('UPDATE items SET stock = stock + ? WHERE id = ?').run(delta, row.item_id);
+}
 
 router.get('/partners', (req, res) => {
   const rows = db.prepare('SELECT * FROM consignment_partners ORDER BY name').all();
@@ -50,7 +58,7 @@ router.delete('/partners/:id', requireManageItems, (req, res) => {
     const items = db.prepare('SELECT * FROM consignment_items WHERE partner_id = ?').all(req.params.id);
     for (const it of items) {
       const qtyOut = Math.max(0, it.qty_sent - it.qty_sold);
-      if (it.item_id && qtyOut > 0) db.prepare('UPDATE items SET stock = stock + ? WHERE id = ?').run(qtyOut, it.item_id);
+      if (qtyOut > 0) adjustStock(it, qtyOut);
       db.prepare('DELETE FROM consignment_sales WHERE consignment_item_id = ?').run(it.id);
     }
     db.prepare('DELETE FROM consignment_items WHERE partner_id = ?').run(req.params.id);
@@ -105,30 +113,35 @@ router.post('/items', requireManageItems, (req, res) => {
   // from sending inventory. `had` is purely informational (what the catalog showed right
   // before this send), not a cap.
   const qtySent = Math.max(0, Math.round(Number(b.qtySent)) || 0);
-  let item = null, had = null;
+  let item = null, variant = null, had = null;
   if (!existing && b.itemId) {
     item = db.prepare('SELECT * FROM items WHERE id = ?').get(b.itemId);
     if (!item) return res.status(400).json({ error: 'unknown_item', message: 'Pick an item from the catalog list.' });
-    had = item.stock;
+    // Never trusted blindly — same defense-in-depth posture as sales.js: a variantId has to
+    // actually resolve to a real combination of this same item, or it's treated as none.
+    if (b.variantId) variant = db.prepare('SELECT * FROM item_variants WHERE id = ? AND item_id = ?').get(b.variantId, item.id);
+    had = variant ? variant.stock : item.stock;
   }
-  // Price defaults to the linked item's own current price — imported automatically, but the
-  // sender can override it (a consignment listing price doesn't have to match the shop's own
-  // retail price). Cost is never client-supplied at all: always a snapshot of the linked item's
-  // cost at this exact moment, the internal accounting figure the "estimated profit" totals
-  // above are built from.
+  const effectivePrice = variant ? (variant.price_override ?? item.price) : (item ? item.price : null);
+  const name = variant ? `${item.name} — ${variantLabel(JSON.parse(variant.values_json || '[]'))}` : (b.name || '');
+  // Price defaults to the linked item/variant's own current price — imported automatically,
+  // but the sender can override it (a consignment listing price doesn't have to match the
+  // shop's own retail price). Cost is never client-supplied at all: always a snapshot of the
+  // linked item's cost at this exact moment (never per-variant — see schema.sql), the internal
+  // accounting figure the "estimated profit" totals above are built from.
   const row = {
-    id: existing ? existing.id : uid(), partner_id: b.partnerId, item_id: b.itemId || null, name: b.name || '',
+    id: existing ? existing.id : uid(), partner_id: b.partnerId, item_id: b.itemId || null, variant_id: variant ? variant.id : null, name,
     qty_sent: qtySent, date_sent: b.dateSent || Date.now(), notes: b.notes || null,
-    price: b.price !== undefined && b.price !== '' ? Math.max(0, Number(b.price)) || 0 : (item ? item.price : null),
+    price: b.price !== undefined && b.price !== '' ? Math.max(0, Number(b.price)) || 0 : effectivePrice,
     cost: item ? item.cost : null,
   };
   const tx = db.transaction(() => {
     db.prepare(`
-      INSERT INTO consignment_items (id, partner_id, item_id, name, qty_sent, date_sent, notes, price, cost)
-      VALUES (@id, @partner_id, @item_id, @name, @qty_sent, @date_sent, @notes, @price, @cost)
-      ON CONFLICT(id) DO UPDATE SET item_id=@item_id, name=@name, qty_sent=@qty_sent, date_sent=@date_sent, notes=@notes
+      INSERT INTO consignment_items (id, partner_id, item_id, variant_id, name, qty_sent, date_sent, notes, price, cost)
+      VALUES (@id, @partner_id, @item_id, @variant_id, @name, @qty_sent, @date_sent, @notes, @price, @cost)
+      ON CONFLICT(id) DO UPDATE SET item_id=@item_id, variant_id=@variant_id, name=@name, qty_sent=@qty_sent, date_sent=@date_sent, notes=@notes
     `).run(row);
-    if (item) db.prepare('UPDATE items SET stock = stock - ? WHERE id = ?').run(qtySent, item.id);
+    if (item) adjustStock(row, -qtySent);
   });
   tx();
   res.json({ ...toItem(db.prepare('SELECT * FROM consignment_items WHERE id = ?').get(row.id)), had });
@@ -139,7 +152,7 @@ router.delete('/items/:id', requireManageItems, (req, res) => {
     const it = db.prepare('SELECT * FROM consignment_items WHERE id = ?').get(req.params.id);
     if (it) {
       const qtyOut = Math.max(0, it.qty_sent - it.qty_sold);
-      if (it.item_id && qtyOut > 0) db.prepare('UPDATE items SET stock = stock + ? WHERE id = ?').run(qtyOut, it.item_id);
+      if (qtyOut > 0) adjustStock(it, qtyOut);
     }
     db.prepare('DELETE FROM consignment_sales WHERE consignment_item_id = ?').run(req.params.id);
     db.prepare('DELETE FROM consignment_items WHERE id = ?').run(req.params.id);
@@ -181,10 +194,7 @@ router.post('/items/:id/adjust', (req, res) => {
   }
   const delta = qtySent - it.qty_sent; // positive: more sent, taken from real stock; negative: restored to it
   const tx = db.transaction(() => {
-    if (delta !== 0 && it.item_id) {
-      if (delta > 0) db.prepare('UPDATE items SET stock = stock - ? WHERE id = ?').run(delta, it.item_id);
-      else db.prepare('UPDATE items SET stock = stock + ? WHERE id = ?').run(-delta, it.item_id);
-    }
+    if (delta !== 0) adjustStock(it, -delta);
     db.prepare('UPDATE consignment_items SET qty_sent = ?, qty_sold = ? WHERE id = ?').run(qtySent, qtySold, it.id);
   });
   tx();

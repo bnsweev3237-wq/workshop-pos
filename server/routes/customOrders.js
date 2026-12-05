@@ -2,13 +2,14 @@ const express = require('express');
 const db = require('../db');
 const { uid } = require('../lib/ids');
 const { requireEventManage } = require('../middleware/auth');
+const { variantLabel } = require('../lib/variants');
 
 const router = express.Router();
 // Same roles as event management (admin/manager/lead) — a cashier rings up the pickup sale
 // on the Sell page as usual, but doesn't manage the order queue itself.
 router.use(requireEventManage);
 
-const toPublicOrderItem = (r) => ({ id: r.id, itemId: r.item_id, itemName: r.item_name, price: r.price, qty: r.qty });
+const toPublicOrderItem = (r) => ({ id: r.id, itemId: r.item_id, variantId: r.variant_id, itemName: r.item_name, price: r.price, qty: r.qty });
 
 // Bulk-fetched once per list call rather than per row, same reasoning as items.js's
 // categoriesByItem — avoids an N+1 query.
@@ -102,17 +103,23 @@ router.post('/:id/items', (req, res) => {
   const entries = Array.isArray(req.body?.items) ? req.body.items : [];
   const tx = db.transaction(() => {
     db.prepare('DELETE FROM custom_order_items WHERE order_id = ?').run(order.id);
-    const insert = db.prepare('INSERT INTO custom_order_items (id, order_id, item_id, item_name, price, qty, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const insert = db.prepare('INSERT INTO custom_order_items (id, order_id, item_id, variant_id, item_name, price, qty, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     const getItem = db.prepare('SELECT * FROM items WHERE id = ?');
+    const getVariant = db.prepare('SELECT * FROM item_variants WHERE id = ? AND item_id = ?');
     const now = Date.now();
     let seq = 0;
     for (const e of entries) {
       if (!e || !e.itemId) continue;
       const item = getItem.get(e.itemId);
       if (!item) continue;
+      // Never trusted blindly — same defense-in-depth posture as sales.js: a variantId has to
+      // actually resolve to a real combination of this same item, or it's treated as none.
+      const variant = e.variantId ? getVariant.get(e.variantId, item.id) : null;
       const qty = Math.max(0, Number(e.qty) || 0) || 1;
-      const price = e.price === '' || e.price == null ? item.price : Number(e.price) || 0;
-      insert.run(uid(), order.id, item.id, item.name, price, qty, now + seq++);
+      const effectivePrice = variant ? (variant.price_override ?? item.price) : item.price;
+      const price = e.price === '' || e.price == null ? effectivePrice : Number(e.price) || 0;
+      const itemName = variant ? `${item.name} — ${variantLabel(JSON.parse(variant.values_json || '[]'))}` : item.name;
+      insert.run(uid(), order.id, item.id, variant ? variant.id : null, itemName, price, qty, now + seq++);
     }
     db.prepare('UPDATE custom_orders SET updated_at = ? WHERE id = ?').run(now, order.id);
   });

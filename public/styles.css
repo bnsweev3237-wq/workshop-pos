@@ -74,6 +74,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: now
 td.num small { display: block; font-size: 11px; color: var(--muted); }
 .in-name { min-width: 140px; }
 .in-small { width: 88px; }
+.variant-label { font-weight: 500; }
 .tag { display: none; font-size: 11px; color: var(--accent); margin-top: 3px; font-weight: 500; }
 tr.linked .tag { display: block; }
 tr.linked .lib-chk-wrap { display: none; }
@@ -257,6 +258,13 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 .pos-item.out { background: var(--danger-soft); border-color: var(--danger); }
 .pos-item.out:hover { border-color: var(--danger); }
 .pos-item.out .nm, .pos-item.out .pr { color: var(--danger); }
+.variant-pick-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--card); cursor: pointer; font: inherit; color: var(--ink); margin-bottom: 8px; }
+.variant-pick-row:hover { border-color: var(--accent); }
+.variant-pick-row .nm { font-weight: 600; }
+.variant-pick-row .pr { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.variant-pick-row .st { font-size: 11px; color: var(--muted); }
+.variant-pick-row .st.low { color: var(--danger); font-weight: 600; }
+.variant-pick-row:disabled { opacity: 0.5; cursor: not-allowed; }
 .cat-badge { display: inline-block; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
 .cat-badge.warn-badge { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
 /* flex-wrap, with .nm forced to a full-width line of its own below — the ticket sits in a

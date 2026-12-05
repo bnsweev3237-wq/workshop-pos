@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.12.0',
+    date: '2026-12-05',
+    notes: [
+      'Items can now have variants — define your own dimensions (e.g. Color: Red, Blue; Size: S, M, L) in the Calculator tab and generate every combination, each tracked with its own stock and, optionally, its own price. Variants work everywhere an item does: pick one on the Sell page (or scan its own barcode directly), send a specific one to a consignment partner, add one to a Custom Order, or print a price tag for it.',
+    ],
+  },
+  {
     version: '2.11.0',
     date: '2026-12-04',
     notes: [

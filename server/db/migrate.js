@@ -104,6 +104,12 @@ function migrate(db) {
   // an existing table, and the app validates promo_free_item_id itself (server/routes/items.js)
   // regardless, so the constraint isn't load-bearing.
   ensureColumn('items', 'promo_free_item_id', 'TEXT');
+  ensureColumn('items', 'variant_groups_json', "TEXT NOT NULL DEFAULT '[]'");
+  // No REFERENCES clause here either, same reasoning as promo_free_item_id above — the app
+  // validates variant_id against item_variants itself (server/routes/customOrders.js,
+  // server/routes/consignment.js).
+  ensureColumn('custom_order_items', 'variant_id', 'TEXT');
+  ensureColumn('consignment_items', 'variant_id', 'TEXT');
 
   // CREATE TABLE IF NOT EXISTS never adds an index to an existing table, so this needs its own
   // unconditional (idempotent) statement to reach installs that already had a sales table before

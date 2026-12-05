@@ -6,6 +6,7 @@ const { requireManageItems, requireReports, requireLogin } = require('../middlew
 const { toCsv, parseCsvObjects } = require('../lib/csv');
 const { validatePhoto } = require('../lib/photos');
 const { checkUsageCap } = require('../lib/license');
+const { variantLabel } = require('../lib/variants');
 
 const router = express.Router();
 
@@ -26,8 +27,21 @@ router.get('/lookup/:itemNo', lookupLimiter, (req, res) => {
   // test = 0: the test catalog is sandbox-only data, never meant to be reachable by a real
   // scan regardless of what mode the shop's own browser session happens to be in right now.
   const row = db.prepare('SELECT name, price, photo FROM items WHERE item_no = ? AND test = 0').get(req.params.itemNo);
-  if (!row) return res.status(404).json({ error: 'not_found' });
-  res.json({ name: row.name, price: row.price, photo: row.photo || '' });
+  if (row) return res.json({ name: row.name, price: row.price, photo: row.photo || '' });
+  // Not a plain item's own number — try a variant's, falling back to its parent item's name/
+  // photo with the variant's own label composed in, and its price override if it has one.
+  const variant = db.prepare(`
+    SELECT iv.values_json, iv.price_override, i.name AS item_name, i.price AS item_price, i.photo
+    FROM item_variants iv JOIN items i ON i.id = iv.item_id
+    WHERE iv.item_no = ? AND i.test = 0
+  `).get(req.params.itemNo);
+  if (!variant) return res.status(404).json({ error: 'not_found' });
+  const label = variantLabel(JSON.parse(variant.values_json || '[]'));
+  res.json({
+    name: label ? `${variant.item_name} — ${label}` : variant.item_name,
+    price: variant.price_override ?? variant.item_price,
+    photo: variant.photo || '',
+  });
 });
 
 // A single item can belong to several categories (item_categories, a join table — see
@@ -45,6 +59,22 @@ function categoriesByItem(itemIds) {
   return map;
 }
 const categoriesFor = (itemId) => db.prepare('SELECT category FROM item_categories WHERE item_id = ? ORDER BY category').all(itemId).map((r) => r.category);
+
+// Same batch-fetch-once discipline as categoriesByItem above, for each item's variant
+// combinations — used by both the public and full item shapes, since a variant's own
+// stock/price are sellable information a cashier needs, not cost-level data.
+function variantsByItem(itemIds) {
+  const map = new Map();
+  if (!itemIds.length) return map;
+  const placeholders = itemIds.map(() => '?').join(',');
+  const rows = db.prepare(`SELECT * FROM item_variants WHERE item_id IN (${placeholders}) ORDER BY item_id, sort_order`).all(...itemIds);
+  for (const r of rows) {
+    if (!map.has(r.item_id)) map.set(r.item_id, []);
+    map.get(r.item_id).push(r);
+  }
+  return map;
+}
+const variantsFor = (itemId) => db.prepare('SELECT * FROM item_variants WHERE item_id = ? ORDER BY sort_order').all(itemId);
 
 // Batch-resolves each promo's reward item name (for display — "Buy 2, get a Widget free")
 // the same way categoriesByItem batches category lookups above, rather than a query per row.
@@ -72,19 +102,28 @@ const hasPromo = (r) => Number(r.promo_buy_qty) > 0 && Number(r.promo_get_qty) >
 // promoFreeName is this item's reward item's name, resolved by the caller (promoFreeNamesByItem)
 // — only ever shown, never trusted back; the server recomputes the real promo at checkout from
 // promoBuyQty/promoGetQty/promoFreeItemId themselves (server/routes/sales.js).
-const toPublicItem = (r, categories, promoFreeName) => ({
+// A variant's price is always resolved here (priceOverride ?? the item's own price) — never
+// left to the client to compute, same discipline as everything else in this "public" shape.
+const toPublicVariant = (v, itemPrice) => ({ id: v.id, values: JSON.parse(v.values_json || '[]'), itemNo: v.item_no, price: v.price_override ?? itemPrice, stock: v.stock, low: v.low });
+// The full/editor shape keeps the raw priceOverride (nullable) rather than resolving it, so
+// the editor can tell "no override" apart from "overridden to the same number as the price".
+const toFullVariant = (v) => ({ id: v.id, values: JSON.parse(v.values_json || '[]'), itemNo: v.item_no, priceOverride: v.price_override, stock: v.stock, low: v.low });
+
+const toPublicItem = (r, categories, promoFreeName, variants) => ({
   id: r.id, name: r.name, itemNo: r.item_no, categories: categories || [], price: r.price, stock: r.stock, low: r.low, notForShows: !!r.not_for_shows, test: !!r.test,
   promoBuyQty: hasPromo(r) ? r.promo_buy_qty : null, promoGetQty: hasPromo(r) ? r.promo_get_qty : null,
   promoFreeItemId: hasPromo(r) ? r.promo_free_item_id || null : null, promoFreeItemName: hasPromo(r) ? (promoFreeName || null) : null,
+  variantGroups: JSON.parse(r.variant_groups_json || '[]'), variants: (variants || []).map((v) => toPublicVariant(v, r.price)),
 });
 
-const toFullItem = (r, categories) => ({
+const toFullItem = (r, categories, variants) => ({
   id: r.id, name: r.name, itemNo: r.item_no, itemType: r.item_type, categories: categories || [], materials: JSON.parse(r.materials_json),
   costMode: r.cost_mode, minutes: r.minutes, rate: r.rate, overhead: r.overhead,
   mode: r.mode, pct: r.pct, round: r.round, override: r.override,
   stock: r.stock, low: r.low, price: r.price, cost: r.cost, savedAt: r.saved_at, createdAt: r.created_at, notForShows: !!r.not_for_shows,
   notes: r.notes || '', photo: r.photo || '', test: !!r.test,
   promoBuyQty: hasPromo(r) ? r.promo_buy_qty : null, promoGetQty: hasPromo(r) ? r.promo_get_qty : null, promoFreeItemId: hasPromo(r) ? r.promo_free_item_id || null : null,
+  variantGroups: JSON.parse(r.variant_groups_json || '[]'), variants: (variants || []).map(toFullVariant),
 });
 
 // Items are split into two fully independent catalogs by `test` — see schema.sql. Every
@@ -98,7 +137,8 @@ router.get('/', requireLogin, (req, res) => {
   const rows = db.prepare('SELECT * FROM items WHERE test = ? ORDER BY saved_at DESC').all(testFlag(req));
   const cats = categoriesByItem(rows.map((r) => r.id));
   const promoNames = promoFreeNamesByItem(rows);
-  res.json(rows.map((r) => toPublicItem(r, cats.get(r.id), promoNames.get(r.promo_free_item_id))));
+  const variants = variantsByItem(rows.map((r) => r.id));
+  res.json(rows.map((r) => toPublicItem(r, cats.get(r.id), promoNames.get(r.promo_free_item_id), variants.get(r.id))));
 });
 
 // Calculator / Items (admin + manager, who can edit) and Reports (+ lead, read-only there)
@@ -108,7 +148,8 @@ router.get('/', requireLogin, (req, res) => {
 router.get('/full', requireReports, (req, res) => {
   const rows = db.prepare('SELECT * FROM items WHERE test = ? ORDER BY saved_at DESC').all(testFlag(req));
   const cats = categoriesByItem(rows.map((r) => r.id));
-  res.json(rows.map((r) => toFullItem(r, cats.get(r.id))));
+  const variants = variantsByItem(rows.map((r) => r.id));
+  res.json(rows.map((r) => toFullItem(r, cats.get(r.id), variants.get(r.id))));
 });
 
 // A flat, spreadsheet-friendly export of the inventory-relevant fields — not the full
@@ -212,11 +253,26 @@ router.post('/import.csv', requireManageItems, (req, res) => {
   res.json({ ok: true, created, updated, skipped, errors: errors.slice(0, 20) });
 });
 
+// Sanitizes the client's variant-dimension definitions before they're stored denormalized on
+// the item — trims/dedupes, drops a dimension with no name or no values, same discipline as
+// the categories array just above it.
+function sanitizeVariantGroups(groups) {
+  if (!Array.isArray(groups)) return [];
+  return groups
+    .map((g) => ({
+      name: String(g?.name || '').trim(),
+      values: Array.isArray(g?.values) ? [...new Set(g.values.map((v) => String(v ?? '').trim()).filter(Boolean))] : [],
+    }))
+    .filter((g) => g.name && g.values.length);
+}
+
 router.post('/', requireManageItems, (req, res) => {
   const b = req.body || {};
   let photo;
   try { photo = validatePhoto(b.photo); } catch { return res.status(400).json({ error: 'invalid_photo' }); }
   const isUpdate = !!b.id;
+  const submittedVariants = Array.isArray(b.variants) ? b.variants : [];
+  if (submittedVariants.length > 500) return res.status(400).json({ error: 'too_many_variants' });
   // Only a genuinely new item counts against the cap — editing an existing one (even once
   // already over a since-lowered limit) must keep working. Real catalog only; practice items
   // in test mode don't count toward it.
@@ -274,6 +330,7 @@ router.post('/', requireManageItems, (req, res) => {
     promo_buy_qty: promoActive ? promoBuyQty : null,
     promo_get_qty: promoActive ? promoGetQty : null,
     promo_free_item_id: promoFreeItemId,
+    variant_groups_json: JSON.stringify(sanitizeVariantGroups(b.variantGroups)),
   };
   // Categories are a flat array of strings from the client — deduped, trimmed, empties
   // dropped. Replaces the full set for this item, same delete-then-insert pattern as
@@ -281,19 +338,47 @@ router.post('/', requireManageItems, (req, res) => {
   const categories = [...new Set((Array.isArray(b.categories) ? b.categories : []).map((c) => String(c).trim()).filter(Boolean))];
   const tx = db.transaction(() => {
     db.prepare(`
-      INSERT INTO items (id, name, item_no, item_type, materials_json, cost_mode, minutes, rate, overhead, mode, pct, round, override, stock, low, price, cost, saved_at, created_at, not_for_shows, notes, photo, test, promo_buy_qty, promo_get_qty, promo_free_item_id)
-      VALUES (@id, @name, @item_no, @item_type, @materials_json, @cost_mode, @minutes, @rate, @overhead, @mode, @pct, @round, @override, @stock, @low, @price, @cost, @saved_at, @created_at, @not_for_shows, @notes, @photo, @test, @promo_buy_qty, @promo_get_qty, @promo_free_item_id)
+      INSERT INTO items (id, name, item_no, item_type, materials_json, cost_mode, minutes, rate, overhead, mode, pct, round, override, stock, low, price, cost, saved_at, created_at, not_for_shows, notes, photo, test, promo_buy_qty, promo_get_qty, promo_free_item_id, variant_groups_json)
+      VALUES (@id, @name, @item_no, @item_type, @materials_json, @cost_mode, @minutes, @rate, @overhead, @mode, @pct, @round, @override, @stock, @low, @price, @cost, @saved_at, @created_at, @not_for_shows, @notes, @photo, @test, @promo_buy_qty, @promo_get_qty, @promo_free_item_id, @variant_groups_json)
       ON CONFLICT(id) DO UPDATE SET name=@name, item_type=@item_type, materials_json=@materials_json, cost_mode=@cost_mode, minutes=@minutes,
         rate=@rate, overhead=@overhead, mode=@mode, pct=@pct, round=@round, override=@override, stock=@stock, low=@low,
         price=@price, cost=@cost, saved_at=@saved_at, not_for_shows=@not_for_shows, notes=@notes, photo=@photo, test=@test,
-        promo_buy_qty=@promo_buy_qty, promo_get_qty=@promo_get_qty, promo_free_item_id=@promo_free_item_id
+        promo_buy_qty=@promo_buy_qty, promo_get_qty=@promo_get_qty, promo_free_item_id=@promo_free_item_id, variant_groups_json=@variant_groups_json
     `).run(row);
     db.prepare('DELETE FROM item_categories WHERE item_id = ?').run(row.id);
     const insertCat = db.prepare('INSERT OR IGNORE INTO item_categories (item_id, category) VALUES (?, ?)');
     for (const c of categories) insertCat.run(row.id, c);
+
+    // Variants carry live state (stock), unlike categories above, so this is a reconciliation
+    // keyed by id rather than a blind delete-and-reinsert: a submitted row with an id matching
+    // an existing one is updated in place (keeping its stock and item_no); one with no id is a
+    // new combination and gets a fresh id + item_no; any existing row not present in the
+    // submitted set is removed — always the direct, explicit result of the user deleting that
+    // row in the editor, never an automatic side effect of anything else.
+    const existingVariantIds = new Set(db.prepare('SELECT id FROM item_variants WHERE item_id = ?').all(row.id).map((v) => v.id));
+    const keptVariantIds = new Set();
+    const updateVariant = db.prepare('UPDATE item_variants SET values_json=?, price_override=?, stock=?, low=?, sort_order=? WHERE id=? AND item_id=?');
+    const insertVariant = db.prepare('INSERT INTO item_variants (id, item_id, values_json, item_no, price_override, stock, low, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    submittedVariants.forEach((v, i) => {
+      const valuesJson = JSON.stringify(Array.isArray(v?.values) ? v.values.map((x) => String(x ?? '').trim()) : []);
+      const priceOverride = v?.priceOverride === '' || v?.priceOverride == null ? null : Number(v.priceOverride);
+      const stock = Number(v?.stock) || 0;
+      const low = v?.low === '' || v?.low == null ? null : Number(v.low);
+      if (v?.id && existingVariantIds.has(v.id)) {
+        updateVariant.run(valuesJson, priceOverride, stock, low, i, v.id, row.id);
+        keptVariantIds.add(v.id);
+      } else {
+        const variantId = uid();
+        insertVariant.run(variantId, row.id, valuesJson, genItemNo(db), priceOverride, stock, low, i, Date.now());
+        keptVariantIds.add(variantId);
+      }
+    });
+    for (const id of existingVariantIds) {
+      if (!keptVariantIds.has(id)) db.prepare('DELETE FROM item_variants WHERE id = ?').run(id);
+    }
   });
   tx();
-  res.json(toFullItem(db.prepare('SELECT * FROM items WHERE id = ?').get(row.id), categories));
+  res.json(toFullItem(db.prepare('SELECT * FROM items WHERE id = ?').get(row.id), categories, variantsFor(row.id)));
 });
 
 // Clears item_categories and event_items for this item first — both reference items(id) with
@@ -305,6 +390,11 @@ router.delete('/:id', requireManageItems, (req, res) => {
   const tx = db.transaction(() => {
     db.prepare('DELETE FROM item_categories WHERE item_id = ?').run(req.params.id);
     db.prepare('DELETE FROM event_items WHERE item_id = ?').run(req.params.id);
+    // Same detach-not-cascade treatment for variant_id as item_id just below, on both tables
+    // that reference a variant — their line keeps its own snapshot regardless.
+    db.prepare('UPDATE custom_order_items SET variant_id = NULL WHERE variant_id IN (SELECT id FROM item_variants WHERE item_id = ?)').run(req.params.id);
+    db.prepare('UPDATE consignment_items SET variant_id = NULL WHERE variant_id IN (SELECT id FROM item_variants WHERE item_id = ?)').run(req.params.id);
+    db.prepare('DELETE FROM item_variants WHERE item_id = ?').run(req.params.id);
     db.prepare('UPDATE custom_order_items SET item_id = NULL WHERE item_id = ?').run(req.params.id);
     // Any other item's "buy X get Y free" promo naming this one as the reward is disabled
     // entirely, not just pointed at nothing — promo_free_item_id = NULL is also what "give
