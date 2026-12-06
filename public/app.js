@@ -1543,6 +1543,10 @@ function renderPosItems() {
     const btn = document.createElement('button'); btn.className = 'pos-item' + (outOfStock ? ' out' : '');
     btn.innerHTML = `<span class="nm"></span><span class="pr">${money(eventAdjustedPrice(it.price, ev))}</span><span class="st${low ? ' low' : ''}">${it.itemNo ? `#${it.itemNo} · ` : ''}${stLabel}</span>`;
     btn.querySelector('.nm').textContent = it.name;
+    // Only a plain (non-variant) tile is disabled outright here — a variant-bearing item still
+    // opens its picker regardless, since the picker's own rows (below) are what actually gate
+    // each specific combination; this tile's own "out" flag is just their sum.
+    if (!hasVariants && outOfStock && !appSettings.allowNegativeStock) btn.disabled = true;
     btn.onclick = () => (it.variants && it.variants.length ? openVariantPickModal(it) : addToTicket(it));
     grid.appendChild(btn);
   }
@@ -1594,11 +1598,13 @@ function openVariantPickModal(it) {
   $('variantPickTitle').textContent = `Pick a variant — ${it.name}`;
   const ev = openEvent();
   $('variantPickList').innerHTML = it.variants.map((v, i) => {
-    // Styled red when out of stock, same as a plain item's tile, but never disabled — a sale is
-    // never blocked by a stock count being at or below zero, same policy as everywhere else at
-    // checkout (see "stock can go negative everywhere", v2.8.0).
+    // Styled red when out of stock, same as a plain item's tile — but only actually disabled
+    // (unclickable) when the admin has turned off "Allow stock to go negative" in Settings.
+    // On (the default), a sale is never blocked by a stock count being at or below zero, same
+    // policy as everywhere else at checkout (see "stock can go negative everywhere", v2.8.0).
     const out = num(v.stock) <= 0;
-    return `<button class="variant-pick-row${out ? ' out' : ''}" data-i="${i}">
+    const blocked = out && !appSettings.allowNegativeStock;
+    return `<button class="variant-pick-row${out ? ' out' : ''}" data-i="${i}"${blocked ? ' disabled' : ''}>
       <span class="nm">${esc(variantLabel(v.values)) || '—'}</span>
       <span class="pr">${money(eventAdjustedPrice(v.price, ev))}</span>
       <span class="st${isLow(v.stock, v.low) ? ' low' : ''}">${num(v.stock)} in stock</span>
@@ -1611,8 +1617,19 @@ function closeVariantPickModal() { $('variantPickModal').hidden = true; variantP
 $('variantPickClose').onclick = closeVariantPickModal;
 $('variantPickModal').addEventListener('click', (e) => { if (e.target === $('variantPickModal')) closeVariantPickModal(); });
 
+// Returns false (and toasts why) without changing the ticket when "Allow stock to go negative"
+// is off and there isn't enough left — defense in depth alongside the disabled tile/picker row
+// above, since this is also reached directly from a barcode scan, which has no button of its
+// own to disable.
 function addToTicket(it, variant) {
   const line = ticket.find(l => l.itemId === it.id && (l.variantId || null) === (variant ? variant.id : null));
+  if (!appSettings.allowNegativeStock) {
+    const stock = num(variant ? variant.stock : it.stock);
+    if ((line ? line.qty : 0) + 1 > stock) {
+      toast(`Only ${stock} "${variant ? `${it.name} — ${variantLabel(variant.values)}` : it.name}" in stock — turn on "Allow stock to go negative" in Settings → Inventory to sell past that.`);
+      return false;
+    }
+  }
   if (line) line.qty++;
   else ticket.push({
     id: cid(), itemId: it.id, variantId: variant ? variant.id : null,
@@ -1621,6 +1638,7 @@ function addToTicket(it, variant) {
     qty: 1, taxRate: defaultLineTaxRate(tender), taxOverridden: false, discountType: null, discountValue: null,
   });
   renderTicket();
+  return true;
 }
 function recalcTicketTotals() {
   const included = eventTaxIncluded(openEvent(), tender);
@@ -1701,7 +1719,15 @@ function renderTicket() {
     if (isRestrictedCashier()) { taxInput.disabled = true; taxInput.title = 'Tax rate (set by the event)'; }
     else taxInput.addEventListener('input', () => { l.taxRate = taxInput.value; l.taxOverridden = true; taxInput.classList.add('overridden'); recalcTicketTotals(); });
     row.querySelector('.minus').onclick = () => { l.qty--; if (l.qty <= 0) ticket = ticket.filter(x => x !== l); renderTicket(); };
-    row.querySelector('.plus').onclick = () => { l.qty++; renderTicket(); };
+    row.querySelector('.plus').onclick = () => {
+      if (!appSettings.allowNegativeStock && l.itemId) {
+        const srcItem = itemById(l.itemId);
+        const variant = srcItem && l.variantId ? (srcItem.variants || []).find((v) => v.id === l.variantId) : null;
+        const stock = num(variant ? variant.stock : (srcItem ? srcItem.stock : Infinity));
+        if (l.qty + 1 > stock) { toast(`Only ${stock} "${l.name}" in stock — turn on "Allow stock to go negative" in Settings → Inventory to sell past that.`); return; }
+      }
+      l.qty++; renderTicket();
+    };
     row.querySelector('.del').onclick = () => { ticket = ticket.filter(x => x !== l); renderTicket(); };
     box.appendChild(row);
     if (canDiscount) {
@@ -1769,8 +1795,10 @@ $('posSearch').addEventListener('keydown', (e) => {
   }
   if (!match && !variantMatch) return; // not a recognized number — leave it as a plain text filter
   e.preventDefault();
-  if (variantMatch) addToTicket(variantMatch.item, variantMatch.variant);
-  else addToTicket(match);
+  // addToTicket already toasts its own reason (and leaves the ticket untouched) when blocked —
+  // don't also clear the scanned number or claim it was added in that case.
+  const added = variantMatch ? addToTicket(variantMatch.item, variantMatch.variant) : addToTicket(match);
+  if (!added) return;
   $('posSearch').value = ''; posSearch = ''; renderPosItems();
   toast(`Added “${variantMatch ? `${variantMatch.item.name} — ${variantLabel(variantMatch.variant.values)}` : match.name}”`);
 });

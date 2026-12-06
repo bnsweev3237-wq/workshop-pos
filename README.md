@@ -364,6 +364,13 @@ whenever it would take an item's own stock, or a specific variant's, below 0. A 
 makes no change at all — nothing partially happens. On by default on every existing and new
 install, so nothing changes until an admin opts into the stricter behavior.
 
+Turning it off also changes the Sell page itself, not just checkout: an item or variant already
+at 0 can't be added to the ticket in the first place (a disabled tile, or a disabled row in the
+variant picker), the ticket's own "+" refuses to add one more than is on hand, and scanning an
+out-of-stock item's own barcode is refused and leaves the scanned number in the search box
+rather than clearing it. Each of these is a client-side convenience on top of the same server-
+side check — a tampered request still gets the same 409 rejection either way.
+
 ## Discounts
 
 Each line on a ticket can get a discount — a % or a flat $ off that line's total, applied
