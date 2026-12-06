@@ -856,6 +856,13 @@
       </label>
     </div>
     <div class="card">
+      <h2>Inventory</h2>
+      <label class="chk-field" style="margin-top:0">
+        <input type="checkbox" id="allowNegativeStockChk">
+        <span>Allow stock to go negative<br><small style="color:var(--muted);font-weight:400">On by default — a sale, a manual Sell, or sending inventory to a consignment partner always goes through for the full amount, even past what's on record as in stock (it just goes negative, to fix later). Turn it off to block those instead once an item or variant doesn't have enough recorded stock left.</small></span>
+      </label>
+    </div>
+    <div class="card">
       <h2>Users</h2>
       <div class="help">
         <b>Admin</b> reaches every page. <b>Manager</b> reaches everything except Settings.

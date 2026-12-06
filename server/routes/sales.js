@@ -172,6 +172,10 @@ router.post('/', requireLogin, (req, res) => {
 
   let subtotal = 0, tax = 0, profit = 0, charityDue = 0;
   const stockChanges = [];
+  // Aggregated per item/variant (`${table}:${id}` -> { have, qty, label }) rather than checked
+  // per line — two separate ticket lines of the same combination have to be considered
+  // together, not each individually "fine" against the same starting stock.
+  const stockNeeded = new Map();
   const finalLines = [];
   for (const l of lines) {
     const { sub, tax: lineTax, discAmt } = lineTaxSplit(l, included);
@@ -202,9 +206,13 @@ router.post('/', requireLogin, (req, res) => {
         // changes, the whole point of a test item having its own stock in the first place.
         // A variant's stock is tracked completely independently of its parent item's own
         // stock (see schema.sql) — a variant line decrements item_variants, never items.
-        stockChanges.push(variant
+        const change = variant
           ? { table: 'item_variants', id: variant.id, qty: Number(l.qty) || 0 }
-          : { table: 'items', id: l.itemId, qty: Number(l.qty) || 0 });
+          : { table: 'items', id: l.itemId, qty: Number(l.qty) || 0 };
+        stockChanges.push(change);
+        const needKey = `${change.table}:${change.id}`;
+        if (!stockNeeded.has(needKey)) stockNeeded.set(needKey, { have: variant ? variant.stock : item.stock, qty: 0, label: lineName });
+        stockNeeded.get(needKey).qty += change.qty;
         // An item can belong to several categories now — the first one (alphabetically, via
         // the ORDER BY below) that has a matching rule wins. Same "first match" simplicity as
         // before, just checking a list instead of one string.
@@ -222,6 +230,20 @@ router.post('/', requireLogin, (req, res) => {
     }
     finalLines.push({ itemId: l.itemId || null, variantId: variant ? variant.id : null, name: lineName, price: Number(l.price) || 0, qty: Number(l.qty) || 0, taxRate: Number(l.taxRate) || 0, discountType, discountValue, discountAmt: discAmt, charityRule, charityPct, charityAmt });
   }
+
+  // Off by default (see server/routes/settings.js) — a sale always goes through regardless of
+  // recorded stock unless an admin has explicitly opted into blocking it. On, this is the one
+  // place that actually stops a checkout rather than letting it go negative; nothing has been
+  // written yet at this point, so rejecting here leaves everything (including offline-queued
+  // syncs that will simply retry once stock is fixed/the setting is flipped back) untouched.
+  if (!getBool('allowNegativeStock', true)) {
+    for (const { have, qty, label } of stockNeeded.values()) {
+      if (have - qty < 0) {
+        return res.status(409).json({ error: 'insufficient_stock', message: `Not enough stock for "${label}" — ${have} on hand, ${qty} requested. Turn on "Allow stock to go negative" in Settings → Inventory to sell past what's on record anyway.` });
+      }
+    }
+  }
+
   const total = subtotal + tax;
   const received = b.tender === 'cash' ? (Number(b.received) || 0) : total;
   const change = b.tender === 'cash' ? Math.max(0, received - total) : 0;
