@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.12.1',
+    date: '2026-12-06',
+    notes: [
+      'Fixed the Sell page\'s variant picker (for an item with many combinations) growing past the screen with no way to scroll to the rest, and its price/stock columns drifting out of line depending on how long each variant\'s name was.',
+    ],
+  },
+  {
     version: '2.12.0',
     date: '2026-12-05',
     notes: [
