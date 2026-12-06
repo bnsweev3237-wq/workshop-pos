@@ -7,6 +7,7 @@ const { toCsv, parseCsvObjects } = require('../lib/csv');
 const { validatePhoto } = require('../lib/photos');
 const { checkUsageCap } = require('../lib/license');
 const { variantLabel } = require('../lib/variants');
+const { getBool } = require('../lib/settings');
 
 const router = express.Router();
 
@@ -438,13 +439,16 @@ router.post('/:id/make', requireManageItems, (req, res) => {
   res.json({ ok: true, short, item: toFullItem(db.prepare('SELECT * FROM items WHERE id = ?').get(item.id), categoriesFor(item.id)) });
 });
 
-// Manually log a sale outside the POS (e.g. a show-floor tally) — always goes through for the
-// full requested quantity, never floored at 0, same reasoning as checkout: an inventory count
-// being off is never a reason to block a sale.
+// Manually log a sale outside the POS (e.g. a show-floor tally) — goes through for the full
+// requested quantity regardless of recorded stock, same reasoning as checkout, unless an admin
+// has explicitly turned that off (Settings → Inventory → "Allow stock to go negative").
 router.post('/:id/sell', requireManageItems, (req, res) => {
   const qty = Math.max(1, Math.round(Number(req.body?.qty)) || 1);
   const item = db.prepare('SELECT * FROM items WHERE id = ?').get(req.params.id);
   if (!item) return res.status(404).json({ error: 'not_found' });
+  if (!getBool('allowNegativeStock', true) && item.stock - qty < 0) {
+    return res.status(409).json({ error: 'insufficient_stock', message: `Only ${item.stock} "${item.name}" on hand — turn on "Allow stock to go negative" in Settings → Inventory to sell past what's on record.` });
+  }
   db.prepare('UPDATE items SET stock = stock - ? WHERE id = ?').run(qty, item.id);
   res.json({ ok: true, had: item.stock, item: toFullItem(db.prepare('SELECT * FROM items WHERE id = ?').get(item.id), categoriesFor(item.id)) });
 });

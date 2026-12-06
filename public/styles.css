@@ -265,7 +265,9 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 .variant-pick-row .pr { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 .variant-pick-row .st { font-size: 11px; color: var(--muted); text-align: right; }
 .variant-pick-row .st.low { color: var(--danger); font-weight: 600; }
-.variant-pick-row:disabled { opacity: 0.5; cursor: not-allowed; }
+.variant-pick-row.out { background: var(--danger-soft); border-color: var(--danger); }
+.variant-pick-row.out:hover { border-color: var(--danger); }
+.variant-pick-row.out .nm, .variant-pick-row.out .pr { color: var(--danger); }
 .cat-badge { display: inline-block; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
 .cat-badge.warn-badge { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
 /* flex-wrap, with .nm forced to a full-width line of its own below — the ticket sits in a

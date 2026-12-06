@@ -80,6 +80,9 @@ Working end to end, tested:
   install's default today. See "Licensing (groundwork)" below.
 - Item variants — user-defined dimensions (e.g. Color, Size) combined into every combination,
   each with its own stock and an optional price override. See "Item variants" below.
+- Settings → Inventory, admin-only — an "Allow stock to go negative" toggle (on by default) that
+  can instead block a sale, manual Sell, or consignment send once it would take an item or
+  variant's stock below 0. See "Inventory" below.
 
 Also working: an Electron desktop package — the same server and UI, running inside a native
 window with its own per-install database in the OS's standard app-data folder — and a GitHub
@@ -349,6 +352,17 @@ tab), are independent of all of the above — they always show, regardless of wh
 business's own branding is set to, so it's never unclear what the app underneath a
 rebranded install is.
 Changing it only takes effect after "Save branding"; nothing is applied live as you type.
+
+## Inventory
+
+Stock going negative — checkout, the Items tab's manual Sell action, and sending or adjusting
+consignment inventory all going through for the full amount requested rather than stopping
+short or erroring when the count on record runs out — is the default and has been since 0.14.0
+("stock can go negative everywhere"). Settings → Inventory → "Allow stock to go negative" makes
+it optional: turn it off and each of those three is blocked instead, with a clear message,
+whenever it would take an item's own stock, or a specific variant's, below 0. A blocked attempt
+makes no change at all — nothing partially happens. On by default on every existing and new
+install, so nothing changes until an admin opts into the stricter behavior.
 
 ## Discounts
 

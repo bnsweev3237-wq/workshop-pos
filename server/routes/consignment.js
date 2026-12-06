@@ -4,6 +4,7 @@ const { uid } = require('../lib/ids');
 const { requireEventManage, requireManageItems } = require('../middleware/auth');
 const { requireFeature } = require('../lib/license');
 const { variantLabel } = require('../lib/variants');
+const { getBool } = require('../lib/settings');
 
 const router = express.Router();
 // Same roles as custom orders/event management (including lead), plus the 'consignment'
@@ -135,6 +136,15 @@ router.post('/items', requireManageItems, (req, res) => {
     price: b.price !== undefined && b.price !== '' ? Math.max(0, Number(b.price)) || 0 : effectivePrice,
     cost: item ? item.cost : null,
   };
+  // Off by default (see server/routes/settings.js) — sending inventory always goes through
+  // regardless of recorded stock unless an admin has explicitly opted into blocking it, same
+  // policy and same setting as checkout and the Items tab's manual Sell.
+  if (item && !getBool('allowNegativeStock', true)) {
+    const have = variant ? variant.stock : item.stock;
+    if (have - qtySent < 0) {
+      return res.status(409).json({ error: 'insufficient_stock', message: `Only ${have} "${name || item.name}" on hand — turn on "Allow stock to go negative" in Settings → Inventory to send past what's on record.` });
+    }
+  }
   const tx = db.transaction(() => {
     db.prepare(`
       INSERT INTO consignment_items (id, partner_id, item_id, variant_id, name, qty_sent, date_sent, notes, price, cost)
@@ -193,6 +203,16 @@ router.post('/items/:id/adjust', (req, res) => {
     return res.status(403).json({ error: 'forbidden' });
   }
   const delta = qtySent - it.qty_sent; // positive: more sent, taken from real stock; negative: restored to it
+  // Same opt-in blocking as a brand-new send (see POST /items above) — only matters when delta
+  // is actually taking more from stock, never when it's restoring some.
+  if (delta > 0 && !getBool('allowNegativeStock', true)) {
+    const have = it.variant_id
+      ? db.prepare('SELECT stock FROM item_variants WHERE id = ?').get(it.variant_id)?.stock
+      : (it.item_id ? db.prepare('SELECT stock FROM items WHERE id = ?').get(it.item_id)?.stock : null);
+    if (have != null && have - delta < 0) {
+      return res.status(409).json({ error: 'insufficient_stock', message: `Only ${have} "${it.name}" on hand — turn on "Allow stock to go negative" in Settings → Inventory to send more than what's on record.` });
+    }
+  }
   const tx = db.transaction(() => {
     if (delta !== 0) adjustStock(it, -delta);
     db.prepare('UPDATE consignment_items SET qty_sent = ?, qty_sold = ? WHERE id = ?').run(qtySent, qtySold, it.id);

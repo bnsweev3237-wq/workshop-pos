@@ -962,7 +962,7 @@ async function sellItem(it, qty) {
   try {
     await api('POST', `/api/items/${it.id}/sell`, { qty });
     toast(`Sold ${qty} “${it.name}”`);
-  } catch (e) { toast('Could not update stock — try again.'); }
+  } catch (e) { toast(e.message || 'Could not update stock — try again.'); }
   await Promise.all([loadItems(), loadPosItems()]);
 }
 let itemsSearch = '';
@@ -1594,8 +1594,11 @@ function openVariantPickModal(it) {
   $('variantPickTitle').textContent = `Pick a variant — ${it.name}`;
   const ev = openEvent();
   $('variantPickList').innerHTML = it.variants.map((v, i) => {
+    // Styled red when out of stock, same as a plain item's tile, but never disabled — a sale is
+    // never blocked by a stock count being at or below zero, same policy as everywhere else at
+    // checkout (see "stock can go negative everywhere", v2.8.0).
     const out = num(v.stock) <= 0;
-    return `<button class="variant-pick-row${out ? ' out' : ''}" data-i="${i}"${out ? ' disabled' : ''}>
+    return `<button class="variant-pick-row${out ? ' out' : ''}" data-i="${i}">
       <span class="nm">${esc(variantLabel(v.values)) || '—'}</span>
       <span class="pr">${money(eventAdjustedPrice(v.price, ev))}</span>
       <span class="st${isLow(v.stock, v.low) ? ' low' : ''}">${num(v.stock)} in stock</span>
@@ -3523,7 +3526,7 @@ function renderRptReturns(inRange) {
 document.querySelectorAll('#rptRangeSeg button').forEach(b => b.onclick = () => { rptRange = b.dataset.range; document.querySelectorAll('#rptRangeSeg button').forEach(x => x.classList.toggle('on', x === b)); renderReports(); });
 
 // ---------- Settings: sales tracking ----------
-let appSettings = { trackSaleAttribution: true, defaultCardProcessorId: '' };
+let appSettings = { trackSaleAttribution: true, defaultCardProcessorId: '', allowNegativeStock: true };
 // ---------- Settings: duplicate items/materials ----------
 // Groups by name only (trimmed, lowercased, internal whitespace collapsed) — catches the
 // common accidental-duplicate causes (a double-submitted save, a re-imported CSV row whose
@@ -3751,12 +3754,18 @@ initCollapsibleSettingsCards();
 async function loadSettings() {
   appSettings = await api('GET', '/api/settings');
   $('trackAttributionChk').checked = appSettings.trackSaleAttribution;
+  $('allowNegativeStockChk').checked = appSettings.allowNegativeStock;
   renderDefaultProcessorSelect();
 }
 $('trackAttributionChk').onchange = async () => {
   const checked = $('trackAttributionChk').checked;
   try { appSettings = await api('POST', '/api/settings', { trackSaleAttribution: checked }); toast(checked ? 'Now recording who rings up each sale' : 'No longer recording who rings up sales'); }
   catch (e) { $('trackAttributionChk').checked = !checked; toast(e.message || 'Could not update setting'); }
+};
+$('allowNegativeStockChk').onchange = async () => {
+  const checked = $('allowNegativeStockChk').checked;
+  try { appSettings = await api('POST', '/api/settings', { allowNegativeStock: checked }); toast(checked ? 'Stock can go negative again' : 'Sales/sends are now blocked once stock would go negative'); }
+  catch (e) { $('allowNegativeStockChk').checked = !checked; toast(e.message || 'Could not update setting'); }
 };
 
 // ---------- Settings: users (admins + cashiers) ----------
@@ -4246,7 +4255,7 @@ const HELP_SECTIONS = [
   { title: 'Sell', body: 'Ring up sales, tag them to an open event, and optionally email a receipt — add a customer’s email at checkout and they’ll also get a one-click link to opt into hearing about future fairs, added to your mailing list. Works offline too: a sale made with no connection queues up and syncs once you’re back online.' },
   { title: 'Events', body: 'Set up an event (space cost — $0 is fine, dates, tax rates, item scope, a price adjustment) to track break-even live. Add expenses beyond the space cost, and charity-giving rules, from the event’s own edit panel — the gear icon, available whether the event is upcoming, live, or already in its past-events history, so an expense can be added before, during, or after. Draft events can be cloned for a recurring market.' },
   { title: 'Reports', body: 'Revenue, profit, and tax over a date range; cost/profit by item and by salesperson; every event’s "true profit" and a trend of it over time; inventory value; voids and returns; and your mailing-list signups, exportable as a CSV.' },
-  { title: 'Settings', body: 'Admin-only: accounts and roles, branding, email alerts (used for receipt emails and the low-stock digest), card processors, tax presets, backups, and license status. On the hosted platform, a "Billing" card also appears here once subscription payment is set up, for managing your own plan.' },
+  { title: 'Settings', body: 'Admin-only: accounts and roles, branding, email alerts (used for receipt emails and the low-stock digest), card processors, tax presets, backups, and license status. "Allow stock to go negative" (Inventory) is on by default — a sale, manual Sell, or consignment send always goes through even past what\'s on record; turn it off to block those instead once an item or variant would drop below 0. On the hosted platform, a "Billing" card also appears here once subscription payment is set up, for managing your own plan.' },
 ];
 function renderHelp() {
   $('helpList').innerHTML = HELP_SECTIONS.map(s => `<div class="rn-entry"><div class="rn-head"><b>${esc(s.title)}</b></div><p style="margin:4px 0 0">${esc(s.body)}</p></div>`).join('');

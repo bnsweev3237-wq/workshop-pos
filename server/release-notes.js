@@ -15,6 +15,14 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.13.0',
+    date: '2026-12-06',
+    notes: [
+      'Fixed a 0-in-stock variant being un-sellable on the Sell page — its row in the variant picker was disabled outright, unlike every other item, which blocked the sale entirely instead of just being styled as out of stock.',
+      'Settings → Inventory: a new "Allow stock to go negative" toggle (on by default, matching how checkout, the Items tab\'s manual Sell, and sending/adjusting consignment inventory already worked) — turn it off to have those block instead, with a clear message, once an item or a specific variant would drop below 0.',
+    ],
+  },
+  {
     version: '2.12.1',
     date: '2026-12-06',
     notes: [
