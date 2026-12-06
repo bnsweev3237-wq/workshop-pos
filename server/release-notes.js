@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.13.1',
+    date: '2026-12-06',
+    notes: [
+      'With "Allow stock to go negative" (Settings → Inventory) turned off, the Sell page now refuses to add more of an item or variant than it has on hand — a disabled tile/row, a toast on the ticket\'s own "+" button, and a scanned barcode left in the search box rather than cleared — instead of letting the ticket build up and only rejecting the whole sale at checkout.',
+    ],
+  },
+  {
     version: '2.13.0',
     date: '2026-12-06',
     notes: [

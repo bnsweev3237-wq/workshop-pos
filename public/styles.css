@@ -258,6 +258,8 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 .pos-item.out { background: var(--danger-soft); border-color: var(--danger); }
 .pos-item.out:hover { border-color: var(--danger); }
 .pos-item.out .nm, .pos-item.out .pr { color: var(--danger); }
+.pos-item:disabled { opacity: 0.6; cursor: not-allowed; }
+.pos-item:disabled:hover { border-color: var(--danger); }
 #variantPickList { max-height: 60vh; overflow-y: auto; margin: 0 -4px; padding: 2px 4px; }
 .variant-pick-row { display: grid; grid-template-columns: 1fr 64px 92px; align-items: center; gap: 10px; width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--card); cursor: pointer; font: inherit; color: var(--ink); margin-bottom: 8px; }
 .variant-pick-row:hover { border-color: var(--accent); }
@@ -268,6 +270,7 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 .variant-pick-row.out { background: var(--danger-soft); border-color: var(--danger); }
 .variant-pick-row.out:hover { border-color: var(--danger); }
 .variant-pick-row.out .nm, .variant-pick-row.out .pr { color: var(--danger); }
+.variant-pick-row:disabled { opacity: 0.6; cursor: not-allowed; }
 .cat-badge { display: inline-block; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
 .cat-badge.warn-badge { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
 /* flex-wrap, with .nm forced to a full-width line of its own below — the ticket sits in a
