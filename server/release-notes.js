@@ -15,6 +15,14 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.14.0',
+    date: '2026-12-14',
+    notes: [
+      '"Buy X get Y free" promos no longer add the free item to the Sell page ticket automatically — add it yourself (tap its tile, scan it, search for it), same as anything else, and it rings up at $0 once enough of the trigger item is already in the ticket. Claiming more free than is actually earned charges full price instead, same as before.',
+      'An item can now be assigned to a person (Settings → People, then Calculator tab → "Assigned to") — handy for a shared booth where everyone brings their own handmade items. Reports → By person totals up the material cost you owe each one back for whatever of their items actually sold, broken out by show.',
+    ],
+  },
+  {
     version: '2.13.1',
     date: '2026-12-06',
     notes: [

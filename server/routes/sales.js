@@ -21,6 +21,15 @@ function applyDiscount(l, rawAmt) {
   return Math.min(rawAmt, Math.max(0, value));
 }
 
+// A line that costs nothing — priced at $0 outright (a manually-added "buy X get Y free"
+// reward), or discounted down to $0 — never itself counts as "bought" toward earning more of
+// any promo (see the buy-X-get-Y block below), and is what that block looks for when deciding
+// whether a free-claimed reward-item line is actually earned.
+function isLineFree(l) {
+  const rawAmt = num(l.price) * num(l.qty);
+  return num(l.price) <= 0 || (rawAmt > 0 && applyDiscount(l, rawAmt) >= rawAmt);
+}
+
 // Splits one ticket line's charge into its pre-tax and tax portions — ported 1:1 from the
 // artifact's client-side version, just now computed authoritatively on the server instead of
 // trusted from the client, since a tampered client could otherwise misreport a sale's total.
@@ -49,7 +58,10 @@ function defaultLineTaxRate(event, tender) {
 // three per line the same way the sale itself hides `profit`. Without this, a cashier could
 // back-calculate a line's exact profit from its charityAmt even though toPublicSale never
 // lists it directly.
-const stripLineCharity = (l) => { const { charityRule, charityPct, charityAmt, ...rest } = l; return rest; };
+// personId/personName/materialCost are cost/accounting info — who's credited for a sale and
+// its material cost basis — same visibility split as the charity fields: never shown on the
+// public (cashier-facing) receipt/sale shape, only in toFullSale below, which Reports uses.
+const stripLineCharity = (l) => { const { charityRule, charityPct, charityAmt, personId, personName, materialCost, ...rest } = l; return rest; };
 
 // Public shape: everything a receipt needs, nothing about profit margins. `soldBy` is
 // whatever was recorded at the time — if attribution was off then, it's null; turning the
@@ -121,40 +133,46 @@ router.post('/', requireLogin, (req, res) => {
   }
 
   // "Buy X get Y free" (server/routes/items.js's promo_buy_qty/promo_get_qty/
-  // promo_free_item_id) is resolved here, from the real quantities actually being bought —
-  // never from anything the client sends for a "free" line itself. The client only ever shows
-  // a preview of it; what it submits as `lines` leaves that preview line out entirely, the
-  // same as every other figure this route refuses to trust from the client. This is also what
-  // makes it work correctly for cashiers: their forced-no-discount stripping just above only
-  // ever touches lines a person actually added, never a line generated below it.
-  const boughtQtyByItem = new Map();
-  for (const l of lines) {
-    if (!l.itemId) continue;
-    const rawAmt = num(l.price) * num(l.qty);
-    // A line that already costs nothing — whether it's this same promo's own free line from
-    // an earlier call, or a line someone (an admin/manager is trusted to apply any discount
-    // manually) discounted to $0 for an unrelated reason — doesn't itself count toward
-    // earning more free units. Without this, a 100%-off line's quantity would double as
-    // "bought" quantity, letting a discount compound into an ever-larger free amount.
-    if (rawAmt > 0 && applyDiscount(l, rawAmt) >= rawAmt) continue;
-    boughtQtyByItem.set(l.itemId, (boughtQtyByItem.get(l.itemId) || 0) + num(l.qty));
-  }
-  if (boughtQtyByItem.size) {
-    const ids = [...boughtQtyByItem.keys()];
-    const placeholders = ids.map(() => '?').join(',');
-    const promos = db.prepare(`SELECT id, promo_buy_qty, promo_get_qty, promo_free_item_id FROM items WHERE id IN (${placeholders}) AND promo_buy_qty IS NOT NULL AND promo_get_qty IS NOT NULL`).all(...ids);
-    const freeLines = [];
-    for (const p of promos) {
-      const freeQty = Math.floor((boughtQtyByItem.get(p.id) || 0) / p.promo_buy_qty) * p.promo_get_qty;
-      if (freeQty <= 0) continue;
-      const target = db.prepare('SELECT id, name, price FROM items WHERE id = ?').get(p.promo_free_item_id || p.id);
-      if (!target) continue; // the reward item was deleted since the promo was set up
-      // taxRate is 0 rather than the line's usual rate on principle, not because it changes
-      // anything — a 100%-off line's tax is $0 at any rate — so a receipt never shows a rate
-      // next to a line that charged nothing.
-      freeLines.push({ itemId: target.id, name: `🎁 ${target.name} — free (buy ${p.promo_buy_qty} get ${p.promo_get_qty} free)`, price: target.price, qty: freeQty, taxRate: 0, discountType: 'pct', discountValue: 100 });
+  // promo_free_item_id): the cashier now has to add the reward item to the ticket themselves —
+  // this route no longer invents an extra line on its own. What stays authoritative here is
+  // whether a line submitted at $0 (or fully discounted) for that item is actually earned, and
+  // only for an item that's genuinely configured as SOME promo's reward target — an unrelated
+  // manual 100%-off line (e.g. writing off a damaged item) is never touched, same discount
+  // authority admin/manager always had. "Earned" is computed from the real (non-free) quantity
+  // of whatever item(s) reward it, the same math as before. Anything claimed beyond that is
+  // repriced back to the item's real catalog price outright, rather than split partially free/
+  // partially paid within the one line.
+  const freeClaimedItemIds = [...new Set(lines.filter((l) => l.itemId && isLineFree(l)).map((l) => l.itemId))];
+  if (freeClaimedItemIds.length) {
+    const ph = freeClaimedItemIds.map(() => '?').join(',');
+    const rewardConfigs = db.prepare(`
+      SELECT id, promo_buy_qty, promo_get_qty, promo_free_item_id FROM items
+      WHERE promo_buy_qty IS NOT NULL AND promo_get_qty IS NOT NULL AND COALESCE(promo_free_item_id, id) IN (${ph})
+    `).all(...freeClaimedItemIds);
+    if (rewardConfigs.length) {
+      // Real (non-free) quantity actually bought of each trigger item in this ticket — a free
+      // line never itself counts toward earning more (see isLineFree above).
+      const boughtQtyByItem = new Map();
+      for (const l of lines) {
+        if (!l.itemId || isLineFree(l)) continue;
+        boughtQtyByItem.set(l.itemId, (boughtQtyByItem.get(l.itemId) || 0) + num(l.qty));
+      }
+      const earnedByRewardItem = new Map();
+      for (const p of rewardConfigs) {
+        const freeQty = Math.floor((boughtQtyByItem.get(p.id) || 0) / p.promo_buy_qty) * p.promo_get_qty;
+        const targetId = p.promo_free_item_id || p.id;
+        earnedByRewardItem.set(targetId, (earnedByRewardItem.get(targetId) || 0) + freeQty);
+      }
+      for (const l of lines) {
+        if (!l.itemId || !isLineFree(l) || !earnedByRewardItem.has(l.itemId)) continue;
+        const left = earnedByRewardItem.get(l.itemId);
+        if (left >= num(l.qty)) { earnedByRewardItem.set(l.itemId, left - num(l.qty)); continue; }
+        const real = db.prepare('SELECT price FROM items WHERE id = ?').get(l.itemId);
+        if (real) l.price = real.price;
+        l.discountType = null; l.discountValue = null;
+        earnedByRewardItem.set(l.itemId, 0);
+      }
     }
-    lines = lines.concat(freeLines);
   }
 
   // This event's charity rules, loaded once rather than per line. category '' is the "all
@@ -193,6 +211,12 @@ router.post('/', requireLogin, (req, res) => {
     // mismatched item) is silently treated as no variant, same as an unknown itemId already is.
     let variant = null;
     let lineName = l.name;
+    // Snapshotted at checkout, same discipline as the variant label above — who's credited for
+    // this sale, and what the item's own cost basis was at the time, never drifts later if the
+    // item gets reassigned, its cost changes, or the person is renamed/deleted. Reports' "owed
+    // to each person" breakdown (server/routes/reports.js) reads these straight off lines_json,
+    // never re-resolved live from the current item/person rows.
+    let personId = null, personName = null, materialCost = null;
     if (l.itemId) {
       const item = db.prepare('SELECT * FROM items WHERE id = ?').get(l.itemId);
       if (item) {
@@ -200,6 +224,11 @@ router.post('/', requireLogin, (req, res) => {
         if (variant) lineName = `${item.name} — ${variantLabel(JSON.parse(variant.values_json || '[]'))}`;
         const lineProfit = sub - item.cost * (Number(l.qty) || 0);
         profit += lineProfit;
+        materialCost = item.cost;
+        if (item.person_id) {
+          personId = item.person_id;
+          personName = db.prepare('SELECT name FROM people WHERE id = ?').get(personId)?.name || null;
+        }
         // Always decrement stock, test sale or not — items are split into independent real
         // and test catalogs (see schema.sql), so this only ever touches whichever side the
         // sold item itself belongs to. That's what lets a test sale actually exercise stock
@@ -228,7 +257,7 @@ router.post('/', requireLogin, (req, res) => {
         }
       }
     }
-    finalLines.push({ itemId: l.itemId || null, variantId: variant ? variant.id : null, name: lineName, price: Number(l.price) || 0, qty: Number(l.qty) || 0, taxRate: Number(l.taxRate) || 0, discountType, discountValue, discountAmt: discAmt, charityRule, charityPct, charityAmt });
+    finalLines.push({ itemId: l.itemId || null, variantId: variant ? variant.id : null, name: lineName, price: Number(l.price) || 0, qty: Number(l.qty) || 0, taxRate: Number(l.taxRate) || 0, discountType, discountValue, discountAmt: discAmt, charityRule, charityPct, charityAmt, personId, personName, materialCost });
   }
 
   // Off by default (see server/routes/settings.js) — a sale always goes through regardless of

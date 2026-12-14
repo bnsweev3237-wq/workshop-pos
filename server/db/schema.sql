@@ -29,6 +29,16 @@ CREATE TABLE IF NOT EXISTS sources (
   created_at INTEGER NOT NULL
 );
 
+-- User-managed list of people (e.g. each maker in a shared booth) an item can be assigned to —
+-- editable from Settings (server/routes/people.js), same plain-list shape and pattern as
+-- `sources` above. Used by the material-cost-owed report (Reports → By person) to total up
+-- what's owed back to each person after a show, from whatever of their assigned items sold.
+CREATE TABLE IF NOT EXISTS people (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
 -- `test` splits the catalog into two fully independent copies, the same way events/sales
 -- already split: test mode's Calculator/Materials/Items tabs and Sell page only ever see and
 -- touch test = 1 rows, so practicing (including stock changes) never affects the real
@@ -113,7 +123,14 @@ CREATE TABLE IF NOT EXISTS items (
   -- materials_json above: it's just structure for the item editor to regenerate the
   -- combination matrix from, never read at checkout. The actual sellable combinations, each
   -- with its own stock, live in item_variants below.
-  variant_groups_json TEXT NOT NULL DEFAULT '[]'
+  variant_groups_json TEXT NOT NULL DEFAULT '[]',
+  -- Who made/supplied this item (the `people` table below), for the material-cost-owed report —
+  -- a shared booth where several makers each bring their own handmade items and the shop owes
+  -- them back the cost of materials for whatever actually sold. Same nullable-reference pattern
+  -- as materials.source_id: no ON DELETE clause, the people DELETE route nulls this out by hand.
+  -- Snapshotted onto each sale line at checkout (sales.lines_json) — see sales.js — so
+  -- reassigning or deleting a person later never rewrites who a past sale is attributed to.
+  person_id TEXT REFERENCES people(id)
 );
 
 -- A single item can belong to several categories (e.g. both "Jewelry" and "Military") —
