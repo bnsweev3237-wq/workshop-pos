@@ -83,6 +83,9 @@ Working end to end, tested:
 - Settings → Inventory, admin-only — an "Allow stock to go negative" toggle (on by default) that
   can instead block a sale, manual Sell, or consignment send once it would take an item or
   variant's stock below 0. See "Inventory" below.
+- Settings → People — a managed list a Calculator-tab item can be assigned to (e.g. each maker
+  in a shared booth), with a Reports → By person breakdown of material cost owed back to them
+  from whatever of theirs sold, by show. See "Reports" below.
 
 Also working: an Electron desktop package — the same server and UI, running inside a native
 window with its own per-install database in the OS's standard app-data folder — and a GitHub
@@ -383,20 +386,24 @@ so this isn't just a UI restriction.
 
 An item in the Calculator tab's Pricing card can carry one "buy X get Y free" promo —
 buy 2 get 1 free of itself, or buy 1 get 1 free of a different item entirely (like a free
-cookie with a coffee). It's applied automatically on the Sell page ticket once enough of the
-trigger item is in it (every multiple of the buy quantity earns another batch of free units —
-buy 4 at "buy 2 get 1 free" earns 2 free, not 1), with no code or manual discount needed at
-the register.
+cookie with a coffee). It is never added to the Sell page ticket automatically — the cashier
+adds the reward item themselves, the same way they'd add anything else (tap its tile, scan its
+barcode, search by name). Once enough of the trigger item is already in the ticket to cover it
+(every multiple of the buy quantity earns another batch of free units — buy 4 at "buy 2 get 1
+free" earns 2, not 1), adding the reward item prices that addition at $0 instead of its usual
+price.
 
-The free line shown on the ticket before checkout is only ever a preview. The actual free
-quantity is computed server-side at checkout, from the real items and quantities being
-bought — never trusted from the client — so it works the same for every role, including a
-cashier (who can't apply discounts at all otherwise) and can't be inflated by tampering with
-the request. A quantity that's already discounted to $0 (whether from this same promo or a
-manual discount) doesn't itself count toward earning more free units, so a discount can't be
-stacked into an ever-larger free amount. Deleting an item that's set as another item's reward
-disables that promo entirely rather than silently falling back to giving away the trigger
-item itself.
+That $0 price is only ever a preview. What's actually earned is recomputed server-side at
+checkout, from the real items and quantities in the ticket — never trusted from the client —
+so it works the same for every role, including a cashier (who can't apply a discount at all
+otherwise), and can't be inflated by tampering with the request: claiming more free than is
+earned reprices that whole line back to full, rather than honoring any part of it. A quantity
+that's already free (whether from this same promo or a manual discount) doesn't itself count
+toward earning more, so a discount can't be stacked into an ever-larger free amount. A $0 line
+for an item that isn't currently configured as anyone's promo reward is never touched — the
+same manual-discount authority admin/manager always had, regardless of this feature. Deleting
+an item that's set as another item's reward disables that promo entirely rather than silently
+falling back to giving away the trigger item itself.
 
 ## Item variants
 
@@ -534,6 +541,13 @@ across the ones that use it:
 - **By salesperson**: revenue, true profit, and sale count per person who rang up a sale
   (requires the "sold by" setting to be on). Needs Settings → Sales tracking turned on.
 - **By item**: cost and profit per item, with a per-material drill-down.
+- **By person**: for items assigned to someone (Calculator tab → "Assigned to", managed in
+  Settings → People), the material cost you owe them back for whatever of theirs actually sold
+  in the date range — tap a person to break it out by show (or "No event" for a sale rung up
+  with none open). A return nets its share back out automatically, the same arithmetic as
+  everywhere else in Reports. Material cost and who's credited are both snapshotted onto the
+  sale line at checkout, from the item's cost and assignment at that exact moment — reassigning
+  the item or renaming/deleting the person later never rewrites a past sale's own figures.
 - **Events**: every event with true profit after booth/space cost. Not date-range limited.
 - **Inventory**: a point-in-time snapshot, not date-range limited — items on hand and what
   they're worth at full price ("potential revenue") and at cost ("stock value"), materials on

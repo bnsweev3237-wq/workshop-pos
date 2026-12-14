@@ -95,7 +95,7 @@
           </div>
           <div class="row r2" style="margin-top:12px">
             <div><label for="itemCategory">Categories</label><input id="itemCategory" list="categoryList" placeholder="optional, comma-separated, e.g. Military, Holiday"></div>
-            <div></div>
+            <div><label for="itemPerson">Assigned to <small style="color:var(--muted);font-weight:400">(optional)</small></label><select id="itemPerson"><option value="">—</option></select></div>
           </div>
           <datalist id="categoryList"></datalist>
           <div class="row r2" style="margin-top:12px">
@@ -666,6 +666,7 @@
         <button data-rpttab="overview" class="on">Overview</button>
         <button data-rpttab="byuser">By salesperson</button>
         <button data-rpttab="byitem">By item</button>
+        <button data-rpttab="byperson">By person</button>
         <button data-rpttab="events">Events</button>
         <button data-rpttab="inventory">Inventory</button>
         <button data-rpttab="tax">Tax</button>
@@ -731,6 +732,15 @@
         </div>
         <div id="rptCostList"></div>
         <div class="empty" id="rptCostEmpty" hidden>No sales in this range yet.</div>
+      </div>
+    </div>
+
+    <div id="rpt-tab-byperson" hidden>
+      <div class="card">
+        <h2>Material cost owed by person</h2>
+        <div class="hint" style="margin-top:-8px;margin-bottom:4px">For items assigned to a person (Calculator tab → "Assigned to"), what you owe them back for materials on whatever actually sold, for the date range above — tap a person to see it broken out by show (or "No event" for a sale rung up with none open). A return nets its share back out automatically.</div>
+        <div id="rptByPersonList"></div>
+        <div class="empty" id="rptByPersonEmpty" hidden>No sales of an item assigned to a person in this range yet.</div>
       </div>
     </div>
 
@@ -906,6 +916,20 @@
       <div class="row r2" style="margin-top:12px;max-width:420px">
         <div><label for="newSourceName">Add a source</label><input id="newSourceName" placeholder="e.g. Michaels"></div>
         <div style="display:flex;align-items:flex-end"><button class="btn sm" id="newSourceAdd" style="width:100%">+ Add</button></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>People</h2>
+      <div class="help">Who an item is assigned to (Calculator tab → "Assigned to") — e.g. each maker in a shared booth. Used by Reports → By person to total up material cost owed back to them from whatever of their items sold. Add, rename, or remove as needed.</div>
+      <table class="items-table">
+        <thead><tr><th>Person</th><th></th></tr></thead>
+        <tbody id="peopleRows"></tbody>
+      </table>
+      <div class="empty" id="peopleEmpty" hidden>No people yet.</div>
+      <div class="row r2" style="margin-top:12px;max-width:420px">
+        <div><label for="newPersonName">Add a person</label><input id="newPersonName" placeholder="e.g. Jamie"></div>
+        <div style="display:flex;align-items:flex-end"><button class="btn sm" id="newPersonAdd" style="width:100%">+ Add</button></div>
       </div>
     </div>
 

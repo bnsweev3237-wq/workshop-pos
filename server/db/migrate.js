@@ -105,6 +105,7 @@ function migrate(db) {
   // regardless, so the constraint isn't load-bearing.
   ensureColumn('items', 'promo_free_item_id', 'TEXT');
   ensureColumn('items', 'variant_groups_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn('items', 'person_id', 'TEXT');
   // No REFERENCES clause here either, same reasoning as promo_free_item_id above — the app
   // validates variant_id against item_variants itself (server/routes/customOrders.js,
   // server/routes/consignment.js).
