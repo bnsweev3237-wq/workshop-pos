@@ -14,6 +14,22 @@ const SCHEMA_PATH = path.join(__dirname, 'schema.sql');
 const schema = fs.readFileSync(SCHEMA_PATH, 'utf8');
 
 function migrate(db) {
+  // v2.14.0 shipped this feature as `people`/`items.person_id` — renamed to `creators`/
+  // `items.creator_id` right after, for clearer terminology, before it saw much real-world use.
+  // Has to run BEFORE schema.sql below: that runs `CREATE TABLE IF NOT EXISTS creators`, which
+  // on an install that still has the old `people` table (with real data in it) would otherwise
+  // just create a second, empty `creators` table alongside it rather than ever touching the
+  // real one. SQLite's table/column RENAME both carry data and ids forward untouched, and (with
+  // the default, non-legacy ALTER TABLE behavior already relied on elsewhere in this file)
+  // automatically fix up items.person_id's own REFERENCES clause to point at the new name too.
+  // A plain install that never had `people` at all skips this entirely; by the next boot after
+  // an install that did, `people` is gone, so this never runs a second time either.
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'people'").get()) {
+    db.exec('ALTER TABLE people RENAME TO creators');
+    const itemsCols = db.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
+    if (itemsCols.includes('person_id')) db.exec('ALTER TABLE items RENAME COLUMN person_id TO creator_id');
+  }
+
   db.exec(schema);
 
   // `CREATE TABLE IF NOT EXISTS` is a no-op on an install that already has a `users` table —
@@ -105,7 +121,7 @@ function migrate(db) {
   // regardless, so the constraint isn't load-bearing.
   ensureColumn('items', 'promo_free_item_id', 'TEXT');
   ensureColumn('items', 'variant_groups_json', "TEXT NOT NULL DEFAULT '[]'");
-  ensureColumn('items', 'person_id', 'TEXT');
+  ensureColumn('items', 'creator_id', 'TEXT');
   // No REFERENCES clause here either, same reasoning as promo_free_item_id above — the app
   // validates variant_id against item_variants itself (server/routes/customOrders.js,
   // server/routes/consignment.js).

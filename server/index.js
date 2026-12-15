@@ -211,7 +211,7 @@ function mountTenantScopedRoutes(app) {
   app.use('/api/branding', require('./routes/branding'));
   app.use('/api/materials', require('./routes/materials'));
   app.use('/api/sources', require('./routes/sources'));
-  app.use('/api/people', require('./routes/people'));
+  app.use('/api/creators', require('./routes/creators'));
   app.use('/api/tax-presets', require('./routes/taxPresets'));
   app.use('/api/card-processors', require('./routes/cardProcessors'));
   app.use('/api/custom-orders', require('./routes/customOrders'));

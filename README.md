@@ -83,9 +83,9 @@ Working end to end, tested:
 - Settings → Inventory, admin-only — an "Allow stock to go negative" toggle (on by default) that
   can instead block a sale, manual Sell, or consignment send once it would take an item or
   variant's stock below 0. See "Inventory" below.
-- Settings → People — a managed list a Calculator-tab item can be assigned to (e.g. each maker
-  in a shared booth), with a Reports → By person breakdown of material cost owed back to them
-  from whatever of theirs sold, by show. See "Reports" below.
+- Settings → Sales tracking → Creators — a managed list a Calculator-tab item can be credited to
+  (e.g. each maker in a shared booth), with a Reports → By creator breakdown of material cost
+  owed back to them from whatever of theirs sold, by show. See "Reports" below.
 
 Also working: an Electron desktop package — the same server and UI, running inside a native
 window with its own per-install database in the OS's standard app-data folder — and a GitHub
@@ -541,13 +541,14 @@ across the ones that use it:
 - **By salesperson**: revenue, true profit, and sale count per person who rang up a sale
   (requires the "sold by" setting to be on). Needs Settings → Sales tracking turned on.
 - **By item**: cost and profit per item, with a per-material drill-down.
-- **By person**: for items assigned to someone (Calculator tab → "Assigned to", managed in
-  Settings → People), the material cost you owe them back for whatever of theirs actually sold
-  in the date range — tap a person to break it out by show (or "No event" for a sale rung up
-  with none open). A return nets its share back out automatically, the same arithmetic as
-  everywhere else in Reports. Material cost and who's credited are both snapshotted onto the
-  sale line at checkout, from the item's cost and assignment at that exact moment — reassigning
-  the item or renaming/deleting the person later never rewrites a past sale's own figures.
+- **By creator**: for items credited to someone (Calculator tab → "Creator", managed in
+  Settings → Sales tracking → Creators), the material cost you owe them back for whatever of
+  theirs actually sold in the date range — tap a creator to break it out by show (or "No event"
+  for a sale rung up with none open). A return nets its share back out automatically, the same
+  arithmetic as everywhere else in Reports. Material cost and who's credited are both
+  snapshotted onto the sale line at checkout, from the item's cost and credit at that exact
+  moment — reassigning the item or renaming/deleting the creator later never rewrites a past
+  sale's own figures.
 - **Events**: every event with true profit after booth/space cost. Not date-range limited.
 - **Inventory**: a point-in-time snapshot, not date-range limited — items on hand and what
   they're worth at full price ("potential revenue") and at cost ("stock value"), materials on

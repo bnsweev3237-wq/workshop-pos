@@ -273,7 +273,7 @@ async function afterLogin() {
   // former populates (it starts out as '' at boot, before either has run).
   await Promise.all([loadPosItems(), loadSales(), loadEvents(), loadSettings()]);
   await loadCardProcessors();
-  loadPeople().catch(() => {}); // the item editor's "Assigned to" dropdown — not load-bearing for anything above, so it doesn't need to block the rest of boot
+  loadCreators().catch(() => {}); // the item editor's "Creator" dropdown — not load-bearing for anything above, so it doesn't need to block the rest of boot
   trySyncQueuedSales(); // picks up anything still queued from a prior offline session, if we're online now
   if (!pollTimer) {
     pollTimer = setInterval(() => { if (!document.hidden && me) Promise.all([loadPosItems(), loadSales(), loadEvents()]).catch(() => {}); }, 20000);
@@ -293,7 +293,7 @@ function showTab(t) {
   if (t === 'orders') loadCustomOrders();
   if (t === 'consignment') loadConsignment();
   if (t === 'reports') renderReports();
-  if (t === 'settings') { loadUsers(); loadSettings(); loadSources(); loadPeople(); loadTaxPresets(); loadCardProcessors(); loadServerBackups(); loadUpdateStatus(); loadDiskUsage(); loadDuplicates(); loadMailSettings(); loadLicenseStatus(); loadBillingStatus(); fillBrandingForm(); }
+  if (t === 'settings') { loadUsers(); loadSettings(); loadSources(); loadCreators(); loadTaxPresets(); loadCardProcessors(); loadServerBackups(); loadUpdateStatus(); loadDiskUsage(); loadDuplicates(); loadMailSettings(); loadLicenseStatus(); loadBillingStatus(); fillBrandingForm(); }
 }
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
@@ -541,7 +541,7 @@ function readForm() {
     itemType,
     name: $('itemName').value.trim(),
     categories: [...new Set($('itemCategory').value.split(',').map(c => c.trim()).filter(Boolean))],
-    personId: $('itemPerson').value || null,
+    creatorId: $('itemCreator').value || null,
     notForShows: $('itemNotForShows').checked,
     notes: $('itemNotes').value.trim(),
     stock: $('stock').value, low: $('itemLow').value,
@@ -641,7 +641,7 @@ function restore(s) {
   currentItemPhoto = s.photo || ''; renderItemPhotoPreview();
   $('itemName').value = s.name;
   $('itemCategory').value = (s.categories || []).join(', ');
-  renderItemPersonSelect(); $('itemPerson').value = s.personId || '';
+  renderItemCreatorSelect(); $('itemCreator').value = s.creatorId || '';
   $('itemNotForShows').checked = !!s.notForShows;
   $('itemNotes').value = s.notes || '';
   $('itemNoHint').hidden = !s.itemNo;
@@ -987,10 +987,10 @@ function renderItems() {
     const notesBadge = it.notes ? ` · <span class="cat-badge" title="${esc(it.notes)}">📝 note</span>` : '';
     const promoFreeName = it.promoFreeItemId ? (items.find(x => x.id === it.promoFreeItemId)?.name || 'another item') : it.name;
     const promoBadge = (it.promoBuyQty && it.promoGetQty) ? ` · <span class="cat-badge">🎁 Buy ${it.promoBuyQty} get ${it.promoGetQty} free — ${esc(promoFreeName)}</span>` : '';
-    const personBadge = it.personName ? ` · <span class="cat-badge">👤 ${esc(it.personName)}</span>` : '';
+    const creatorBadge = it.creatorName ? ` · <span class="cat-badge">👤 ${esc(it.creatorName)}</span>` : '';
     const tr = document.createElement('tr'); tr.dataset.id = it.id;
     tr.innerHTML = `
-      <td><div class="item-name-cell">${it.photo ? `<img class="item-thumb" src="${it.photo}">` : ''}<div><div class="iname"></div><div class="meta">${it.itemNo ? `#${it.itemNo} · ` : ''}${typeLabel} · saved ${it.savedAt ? new Date(it.savedAt).toLocaleDateString() : 'earlier'}${catBadge}${notForShowsBadge}${notesBadge}${promoBadge}${personBadge}</div></div></div></td>
+      <td><div class="item-name-cell">${it.photo ? `<img class="item-thumb" src="${it.photo}">` : ''}<div><div class="iname"></div><div class="meta">${it.itemNo ? `#${it.itemNo} · ` : ''}${typeLabel} · saved ${it.savedAt ? new Date(it.savedAt).toLocaleDateString() : 'earlier'}${catBadge}${notForShowsBadge}${notesBadge}${promoBadge}${creatorBadge}</div></div></div></td>
       <td class="num" data-l="Cost now">${money(c.cost)}${moved && Math.abs(costDiff) >= 0.005 ? `<small>${costDiff > 0 ? 'up' : 'down'} ${money(Math.abs(costDiff))} from ${money(num(it.cost))}</small>` : ''}</td>
       <td class="num" data-l="Sales price">${priceMoved ? `<span class="old">${money(num(it.price))}</span> <b>${money(c.price)}</b><span class="chg">${diff > 0 ? '▲' : '▼'} ${money(Math.abs(diff))}</span>` : `<b>${money(c.price)}</b>`}
         <small class="${c.price - c.cost < 0 ? 'neg' : ''}">${!priceMoved && c.overridden ? `your price · suggested ${money(c.suggested)} · ` : !priceMoved && moved ? 'price unchanged after rounding · ' : ''}margin ${c.price > 0 ? ((c.price - c.cost) / c.price * 100).toFixed(0) : 0}%</small></td>
@@ -3017,7 +3017,7 @@ async function renderReports() {
   renderRptEvents();
   renderRptEventTrend();
   renderRptByUser(inRange);
-  renderRptByPerson(inRange);
+  renderRptByCreator(inRange);
   renderRptSubscribers().catch(() => {});
   renderRptInventory();
   renderRptTax(inRange, start, end);
@@ -3028,7 +3028,7 @@ async function renderReports() {
 function showReportTab(t) {
   rptTab = t;
   document.querySelectorAll('#rptTabs button').forEach(b => b.classList.toggle('on', b.dataset.rpttab === t));
-  ['overview', 'byuser', 'byitem', 'byperson', 'events', 'inventory', 'tax', 'voids', 'returns'].forEach(x => $('rpt-tab-' + x).hidden = x !== t);
+  ['overview', 'byuser', 'byitem', 'bycreator', 'events', 'inventory', 'tax', 'voids', 'returns'].forEach(x => $('rpt-tab-' + x).hidden = x !== t);
 }
 document.querySelectorAll('#rptTabs button').forEach(b => b.onclick = () => showReportTab(b.dataset.rpttab));
 function renderRptByUser(inRange) {
@@ -3074,28 +3074,28 @@ function renderRptByUser(inRange) {
     box.appendChild(row);
   }
 }
-// Each line's personId/personName/materialCost is snapshotted at checkout (server/routes/
-// sales.js) from whatever the item was assigned to and cost at that exact moment — never
-// re-resolved live here, so reassigning or deleting a person later never rewrites a past sale's
+// Each line's creatorId/creatorName/materialCost is snapshotted at checkout (server/routes/
+// sales.js) from whatever the item was credited to and cost at that exact moment — never
+// re-resolved live here, so reassigning or deleting a creator later never rewrites a past sale's
 // own figures. A return's lines already carry a negative qty (see renderReports above), so its
-// share nets back out of both the person's total and its event sub-total automatically.
-function renderRptByPerson(inRange) {
-  const box = $('rptByPersonList'), empty = $('rptByPersonEmpty');
-  const people = new Map(); // personId -> { name, owed, byEvent: Map(eventKey -> { label, amt }) }
+// share nets back out of both the creator's total and its event sub-total automatically.
+function renderRptByCreator(inRange) {
+  const box = $('rptByCreatorList'), empty = $('rptByCreatorEmpty');
+  const creators = new Map(); // creatorId -> { name, owed, byEvent: Map(eventKey -> { label, amt }) }
   for (const s of inRange) {
     for (const l of s.lines) {
-      if (!l.personId) continue;
-      const entry = people.get(l.personId) || { name: l.personName || 'Unknown', owed: 0, byEvent: new Map() };
+      if (!l.creatorId) continue;
+      const entry = creators.get(l.creatorId) || { name: l.creatorName || 'Unknown', owed: 0, byEvent: new Map() };
       const amt = num(l.materialCost) * num(l.qty);
       entry.owed += amt;
       const evKey = s.eventId || '';
       const evEntry = entry.byEvent.get(evKey) || { label: evKey ? (events.find((e) => e.id === evKey)?.name || 'Event') : 'No event', amt: 0 };
       evEntry.amt += amt;
       entry.byEvent.set(evKey, evEntry);
-      people.set(l.personId, entry);
+      creators.set(l.creatorId, entry);
     }
   }
-  const rows = [...people.values()].sort((a, b) => b.owed - a.owed);
+  const rows = [...creators.values()].sort((a, b) => b.owed - a.owed);
   empty.hidden = rows.length > 0;
   box.hidden = rows.length === 0;
   box.innerHTML = '';
@@ -3929,42 +3929,42 @@ $('newSourceAdd').onclick = async () => {
   } catch (e) { toast(e.message || 'Could not add source'); }
 };
 
-// ---------- Settings: people (who an item is assigned to) ----------
-let people = [];
-async function loadPeople() { people = await api('GET', '/api/people'); renderPeopleRows(); renderItemPersonSelect(); }
-function renderPeopleRows() {
-  const tb = $('peopleRows'); if (!tb) return;
+// ---------- Settings: creators (who an item is credited to) ----------
+let creators = [];
+async function loadCreators() { creators = await api('GET', '/api/creators'); renderCreatorRows(); renderItemCreatorSelect(); }
+function renderCreatorRows() {
+  const tb = $('creatorRows'); if (!tb) return;
   tb.innerHTML = '';
-  for (const p of people) {
+  for (const p of creators) {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td></td><td class="acts"><button class="icon-btn del" title="Remove person">×</button></td>`;
+    tr.innerHTML = `<td></td><td class="acts"><button class="icon-btn del" title="Remove creator">×</button></td>`;
     tr.querySelector('td').textContent = p.name;
     tr.querySelector('.del').onclick = async () => {
-      if (!await askConfirm(`Remove “${p.name}”? Items assigned to them go back to unassigned — past sales already recorded keep showing who it was at the time.`, 'Remove person')) return;
-      try { await api('DELETE', '/api/people/' + p.id); toast(`Removed “${p.name}”`); await Promise.all([loadPeople(), loadItems()]); }
-      catch (e) { toast(e.message || 'Could not remove person'); }
+      if (!await askConfirm(`Remove “${p.name}”? Items credited to them go back to uncredited — past sales already recorded keep showing who it was at the time.`, 'Remove creator')) return;
+      try { await api('DELETE', '/api/creators/' + p.id); toast(`Removed “${p.name}”`); await Promise.all([loadCreators(), loadItems()]); }
+      catch (e) { toast(e.message || 'Could not remove creator'); }
     };
     tb.appendChild(tr);
   }
-  $('peopleEmpty').hidden = people.length > 0;
+  $('creatorsEmpty').hidden = creators.length > 0;
 }
-$('newPersonAdd').onclick = async () => {
-  const name = $('newPersonName').value.trim();
-  if (!name) { $('newPersonName').focus(); toast('Give the person a name first'); return; }
+$('newCreatorAdd').onclick = async () => {
+  const name = $('newCreatorName').value.trim();
+  if (!name) { $('newCreatorName').focus(); toast('Give the creator a name first'); return; }
   try {
-    await api('POST', '/api/people', { name });
-    $('newPersonName').value = '';
+    await api('POST', '/api/creators', { name });
+    $('newCreatorName').value = '';
     toast(`Added “${name}”`);
-    await loadPeople();
-  } catch (e) { toast(e.message || 'Could not add person'); }
+    await loadCreators();
+  } catch (e) { toast(e.message || 'Could not add creator'); }
 };
-// The item editor's "Assigned to" dropdown — repopulated whenever the people list changes,
+// The item editor's "Creator" dropdown — repopulated whenever the creators list changes,
 // preserving whatever's currently selected (same convention as refreshPromoFreeItemOptions).
-function renderItemPersonSelect() {
-  const sel = $('itemPerson'); if (!sel) return;
+function renderItemCreatorSelect() {
+  const sel = $('itemCreator'); if (!sel) return;
   const current = sel.value;
-  sel.innerHTML = '<option value="">—</option>' + people.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
-  if (people.some((p) => p.id === current)) sel.value = current;
+  sel.innerHTML = '<option value="">—</option>' + creators.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  if (creators.some((p) => p.id === current)) sel.value = current;
 }
 
 // ---------- Settings: tax rate presets ----------
@@ -4364,12 +4364,12 @@ $('releaseNotesModal').addEventListener('click', e => { if (e.target === $('rele
 const HELP_SECTIONS = [
   { title: 'Calculator', body: 'Price an item from its materials, labor, and overhead, plus a markup/margin/multiplier. "Resale" items (bought ready-made) skip straight to a cost and sale price instead. Save an item here before it can be sold. The Pricing card\'s "Buy X get Y free" option sets up a promo for the item — of itself (e.g. buy 2 get 1 free) or of a different item (e.g. a free cookie with a coffee). It\'s never added automatically — once enough of the trigger item is in the Sell page ticket, adding the reward item yourself (same as adding anything else) prices that one at $0.' },
   { title: 'Materials', body: 'Your material library — enter a price once and every item using it recalculates when the price changes. Keep stock here up to date for low-stock warnings.' },
-  { title: 'Items', body: 'Every saved item, its current cost/price, and stock. Tag items with categories for charity rules and event item-scoping, and mark one "not for shows" to keep it off the Sell page at any event. An item can also have variants — your own dimensions (e.g. Color, Size) combined into every combination, each with its own stock and an optional price override — set up in the Calculator tab\'s Variants card; a variant-bearing item is sold, tagged, ordered, and consigned by the specific combination, not the item as a whole. An item can also be assigned to a person (Settings → People) — e.g. a shared booth where everyone brings their own handmade items — so Reports → By person can total up the material cost owed back to them from whatever of theirs sold. Price tags (an item\'s "Labels" button, or printed in bulk from the Sell/Events pages) can include a barcode, or a QR code a customer can scan with their phone to see the name and price — pick which from the tag-printing options, or print with neither — and optionally your logo (set one up in Settings → Branding first).' },
+  { title: 'Items', body: 'Every saved item, its current cost/price, and stock. Tag items with categories for charity rules and event item-scoping, and mark one "not for shows" to keep it off the Sell page at any event. An item can also have variants — your own dimensions (e.g. Color, Size) combined into every combination, each with its own stock and an optional price override — set up in the Calculator tab\'s Variants card; a variant-bearing item is sold, tagged, ordered, and consigned by the specific combination, not the item as a whole. An item can also be credited to a creator (Settings → Sales tracking → Creators) — e.g. a shared booth where everyone brings their own handmade items — so Reports → By creator can total up the material cost owed back to them from whatever of theirs sold. Price tags (an item\'s "Labels" button, or printed in bulk from the Sell/Events pages) can include a barcode, or a QR code a customer can scan with their phone to see the name and price — pick which from the tag-printing options, or print with neither — and optionally your logo (set one up in Settings → Branding first).' },
   { title: 'Custom Orders', body: 'Made-to-order or custom pieces tracked from request to pickup (or shipment), separate from the regular catalog and event inventory. Its "Check out this order" button loads the order onto the Sell page ticket to ring up the actual sale.' },
   { title: 'Consignment', body: 'Inventory placed with a shop or gallery, picked from your regular item catalog — sending it to a partner comes out of that item’s stock right away, same as a sale (admin/manager only). Its price is imported from the item automatically but can be changed per send. "Sent" and "Sold" are editable right in each partner’s table — update them directly for a rotation or a batch of sales, no per-item screen needed. Each partner, and a running total across all of them at the top of the tab, shows how much you’re owed so far (sold × price, after commission) and the cost/retail value of what’s still on their shelf. Removing an entry adds whatever’s still unsold back to your stock. May not be included on every plan.' },
   { title: 'Sell', body: 'Ring up sales, tag them to an open event, and optionally email a receipt — add a customer’s email at checkout and they’ll also get a one-click link to opt into hearing about future fairs, added to your mailing list. Works offline too: a sale made with no connection queues up and syncs once you’re back online.' },
   { title: 'Events', body: 'Set up an event (space cost — $0 is fine, dates, tax rates, item scope, a price adjustment) to track break-even live. Add expenses beyond the space cost, and charity-giving rules, from the event’s own edit panel — the gear icon, available whether the event is upcoming, live, or already in its past-events history, so an expense can be added before, during, or after. Draft events can be cloned for a recurring market.' },
-  { title: 'Reports', body: 'Revenue, profit, and tax over a date range; cost/profit by item and by salesperson; material cost owed to each assigned person, by show (see Items); every event’s "true profit" and a trend of it over time; inventory value; voids and returns; and your mailing-list signups, exportable as a CSV.' },
+  { title: 'Reports', body: 'Revenue, profit, and tax over a date range; cost/profit by item and by salesperson; material cost owed to each creator, by show (see Items); every event’s "true profit" and a trend of it over time; inventory value; voids and returns; and your mailing-list signups, exportable as a CSV.' },
   { title: 'Settings', body: 'Admin-only: accounts and roles, branding, email alerts (used for receipt emails and the low-stock digest), card processors, tax presets, backups, and license status. "Allow stock to go negative" (Inventory) is on by default — a sale, manual Sell, or consignment send always goes through even past what\'s on record; turn it off to block those instead once an item or variant would drop below 0. On the hosted platform, a "Billing" card also appears here once subscription payment is set up, for managing your own plan.' },
 ];
 function renderHelp() {
