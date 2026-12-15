@@ -543,6 +543,7 @@ function readForm() {
     categories: [...new Set($('itemCategory').value.split(',').map(c => c.trim()).filter(Boolean))],
     creatorId: $('itemCreator').value || null,
     notForShows: $('itemNotForShows').checked,
+    inactive: $('itemInactive').checked,
     notes: $('itemNotes').value.trim(),
     stock: $('stock').value, low: $('itemLow').value,
     materials: [...$('mats').children].map(tr => {
@@ -643,6 +644,7 @@ function restore(s) {
   $('itemCategory').value = (s.categories || []).join(', ');
   renderItemCreatorSelect(); $('itemCreator').value = s.creatorId || '';
   $('itemNotForShows').checked = !!s.notForShows;
+  $('itemInactive').checked = !!s.inactive;
   $('itemNotes').value = s.notes || '';
   $('itemNoHint').hidden = !s.itemNo;
   $('itemNoHint').textContent = s.itemNo ? `Item #${s.itemNo}` : '';
@@ -971,26 +973,37 @@ async function sellItem(it, qty) {
 let itemsSearch = '';
 let itemsSort = loadSortPref('itemsSort');
 $('itemsSort').value = itemsSort;
+let showInactiveItems = false;
+// The Items tab's multi-select state, for the bulk-action toolbar — ids survive a re-render
+// (typing in the search box, say) but are pruned against the current `items` list each render,
+// in case a selected item was deleted elsewhere in the meantime. itemsVisibleIds mirrors
+// whatever renderItems() most recently showed, so "select all" selects exactly what's visible
+// right now (respecting the current search/show-inactive filter), not the whole catalog.
+let selectedItemIds = new Set();
+let itemsVisibleIds = [];
 function renderItems() {
   const tb = $('itemRows'); tb.innerHTML = ''; let changed = 0;
   const q = itemsSearch.trim().toLowerCase();
   const matchesSearch = (it) => !q || it.name.toLowerCase().includes(q) || (it.itemNo || '').includes(q) || (it.categories || []).some(c => c.toLowerCase().includes(q));
   for (const it of items) if (itemStatus(it).moved) changed++;
-  const visible = sortByPref(items.filter(matchesSearch), itemsSort, (it) => it.createdAt ?? it.savedAt);
+  for (const id of [...selectedItemIds]) if (!items.some((it) => it.id === id)) selectedItemIds.delete(id);
+  const visible = sortByPref(items.filter((it) => matchesSearch(it) && (showInactiveItems || !it.inactive)), itemsSort, (it) => it.createdAt ?? it.savedAt);
   const visibleCount = visible.length;
+  itemsVisibleIds = visible.map((it) => it.id);
   for (const it of visible) {
     const { c, diff, costDiff, priceMoved, moved } = itemStatus(it);
     const low = isLow(it.stock, it.low);
     const typeLabel = it.itemType === 'resale' ? 'Resale item' : `${it.materials.length} material${it.materials.length === 1 ? '' : 's'}`;
     const catBadge = (it.categories || []).map(c => ` · <span class="cat-badge">${esc(c)}</span>`).join('');
     const notForShowsBadge = it.notForShows ? ' · <span class="cat-badge warn-badge">Custom — not for shows</span>' : '';
+    const inactiveBadge = it.inactive ? ' · <span class="cat-badge warn-badge">Inactive</span>' : '';
     const notesBadge = it.notes ? ` · <span class="cat-badge" title="${esc(it.notes)}">📝 note</span>` : '';
     const promoFreeName = it.promoFreeItemId ? (items.find(x => x.id === it.promoFreeItemId)?.name || 'another item') : it.name;
     const promoBadge = (it.promoBuyQty && it.promoGetQty) ? ` · <span class="cat-badge">🎁 Buy ${it.promoBuyQty} get ${it.promoGetQty} free — ${esc(promoFreeName)}</span>` : '';
     const creatorBadge = it.creatorName ? ` · <span class="cat-badge">👤 ${esc(it.creatorName)}</span>` : '';
     const tr = document.createElement('tr'); tr.dataset.id = it.id;
     tr.innerHTML = `
-      <td><div class="item-name-cell">${it.photo ? `<img class="item-thumb" src="${it.photo}">` : ''}<div><div class="iname"></div><div class="meta">${it.itemNo ? `#${it.itemNo} · ` : ''}${typeLabel} · saved ${it.savedAt ? new Date(it.savedAt).toLocaleDateString() : 'earlier'}${catBadge}${notForShowsBadge}${notesBadge}${promoBadge}${creatorBadge}</div></div></div></td>
+      <td><div class="item-name-cell"><input type="checkbox" class="itemRowCheck" title="Select for bulk actions">${it.photo ? `<img class="item-thumb" src="${it.photo}">` : ''}<div><div class="iname"></div><div class="meta">${it.itemNo ? `#${it.itemNo} · ` : ''}${typeLabel} · saved ${it.savedAt ? new Date(it.savedAt).toLocaleDateString() : 'earlier'}${catBadge}${notForShowsBadge}${inactiveBadge}${notesBadge}${promoBadge}${creatorBadge}</div></div></div></td>
       <td class="num" data-l="Cost now">${money(c.cost)}${moved && Math.abs(costDiff) >= 0.005 ? `<small>${costDiff > 0 ? 'up' : 'down'} ${money(Math.abs(costDiff))} from ${money(num(it.cost))}</small>` : ''}</td>
       <td class="num" data-l="Sales price">${priceMoved ? `<span class="old">${money(num(it.price))}</span> <b>${money(c.price)}</b><span class="chg">${diff > 0 ? '▲' : '▼'} ${money(Math.abs(diff))}</span>` : `<b>${money(c.price)}</b>`}
         <small class="${c.price - c.cost < 0 ? 'neg' : ''}">${!priceMoved && c.overridden ? `your price · suggested ${money(c.suggested)} · ` : !priceMoved && moved ? 'price unchanged after rounding · ' : ''}margin ${c.price > 0 ? ((c.price - c.cost) / c.price * 100).toFixed(0) : 0}%</small></td>
@@ -1008,6 +1021,13 @@ function renderItems() {
       </td>`;
     tr.querySelector('.iname').textContent = it.name;
     tr.querySelector('.iname').onclick = tr.querySelector('.open').onclick = () => { restore(it); showTab('calc'); window.scrollTo({ top: 0 }); };
+    const rowCheck = tr.querySelector('.itemRowCheck');
+    rowCheck.checked = selectedItemIds.has(it.id);
+    rowCheck.onchange = () => {
+      if (rowCheck.checked) selectedItemIds.add(it.id); else selectedItemIds.delete(it.id);
+      renderItemsBulkBar();
+      $('itemsSelectAll').checked = itemsVisibleIds.length > 0 && itemsVisibleIds.every((id) => selectedItemIds.has(id));
+    };
     tr.querySelector('.tag').onclick = () => openItemTagModal(it);
     const thumb = tr.querySelector('.item-thumb');
     if (thumb) thumb.onclick = (e) => { e.stopPropagation(); openImageLightbox(it.photo); };
@@ -1039,6 +1059,8 @@ function renderItems() {
   $('changedText').textContent = `Material costs changed for ${changed} item${changed > 1 ? 's' : ''}. Review the new numbers below.`;
   refreshLowItemBanner();
   renderBulkTagList();
+  $('itemsSelectAll').checked = itemsVisibleIds.length > 0 && itemsVisibleIds.every((id) => selectedItemIds.has(id));
+  renderItemsBulkBar();
   const badge = $('itemCount');
   badge.textContent = changed ? `${changed} ▲▼` : (items.length || '');
 }
@@ -1047,6 +1069,62 @@ function refreshLowItemBanner() {
   $('lowItemBanner').hidden = lowNames.length === 0;
   $('lowItemText').textContent = lowNames.length ? `Low on stock: ${lowNames.join(', ')}.` : '';
 }
+$('showInactiveItems').addEventListener('change', () => { showInactiveItems = $('showInactiveItems').checked; renderItems(); });
+$('itemsSelectAll').addEventListener('change', () => {
+  if ($('itemsSelectAll').checked) itemsVisibleIds.forEach((id) => selectedItemIds.add(id));
+  else itemsVisibleIds.forEach((id) => selectedItemIds.delete(id));
+  renderItems();
+});
+function renderItemsBulkBar() {
+  const n = selectedItemIds.size;
+  $('itemsBulkBar').hidden = n === 0;
+  $('itemsBulkCount').textContent = `${n} item${n === 1 ? '' : 's'} selected`;
+}
+$('itemsBulkAction').addEventListener('change', () => {
+  const a = $('itemsBulkAction').value;
+  $('itemsBulkCreatorSelect').hidden = a !== 'creator';
+  if (a === 'creator') $('itemsBulkCreatorSelect').innerHTML = '<option value="">— uncredited —</option>' + creators.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  $('itemsBulkPriceForm').hidden = a !== 'price';
+  $('itemsBulkCategoryForm').hidden = a !== 'category';
+});
+$('itemsBulkApply').onclick = async () => {
+  const action = $('itemsBulkAction').value;
+  const ids = [...selectedItemIds];
+  if (!action) { toast('Choose a bulk action first'); return; }
+  if (!ids.length) { toast('Select at least one item first'); return; }
+  const body = { ids, action };
+  if (action === 'creator') {
+    body.creatorId = $('itemsBulkCreatorSelect').value || null;
+  } else if (action === 'price') {
+    const pct = num($('itemsBulkPricePct').value);
+    if (!pct) { toast('Enter a percent to change prices by — positive to increase, negative to decrease'); return; }
+    if (pct <= -100) { toast('A decrease can\'t be 100% or more — that would zero out (or go past) the price'); return; }
+    body.pct = pct;
+  } else if (action === 'category') {
+    const category = $('itemsBulkCategoryName').value.trim();
+    if (!category) { toast('Enter a category first'); return; }
+    body.category = category;
+    body.op = $('itemsBulkCategoryOp').value;
+  } else if (action === 'inactive' || action === 'active') {
+    body.action = 'inactive'; body.inactive = action === 'inactive';
+  } else if (action === 'delete') {
+    if (!await askConfirm(`Delete ${ids.length} item${ids.length === 1 ? '' : 's'}? This can’t be undone.`, 'Delete items')) return;
+  }
+  try {
+    await api('POST', '/api/items/bulk', body);
+    toast({
+      creator: 'Creator updated', price: 'Prices updated', category: body.op === 'remove' ? 'Category removed' : 'Category added',
+      inactive: 'Marked inactive', active: 'Marked active', delete: `Deleted ${ids.length} item${ids.length === 1 ? '' : 's'}`,
+    }[action] || 'Done');
+    selectedItemIds.clear();
+    $('itemsBulkAction').value = '';
+    $('itemsBulkCreatorSelect').hidden = true;
+    $('itemsBulkPriceForm').hidden = true;
+    $('itemsBulkCategoryForm').hidden = true;
+    await Promise.all([loadItems(), loadPosItems()]);
+  } catch (e) { toast(e.message || 'Bulk action failed — try again.'); }
+};
+$('itemsBulkClear').onclick = () => { selectedItemIds.clear(); renderItems(); };
 $('acceptAll').onclick = async () => {
   const moved = items.filter(it => itemStatus(it).moved);
   for (const it of moved) { freshCopy(it); await api('POST', '/api/items', it); }
@@ -1101,9 +1179,10 @@ function orderItemsSummary(o) {
 }
 // Shared by Custom Orders' and Consignment's item pickers — both constrain a typed name to a
 // real catalog match via this one datalist (see public/index.html#itemNameList) rather than
-// keeping two copies in sync.
+// keeping two copies in sync. Excludes inactive items, same as every other selling surface —
+// see items.js's own GET / query for the Sell page's equivalent.
 function refreshItemNameList() {
-  $('itemNameList').innerHTML = [...new Set(items.map(it => it.name).filter(Boolean))].map(n => `<option value="${esc(n)}">`).join('');
+  $('itemNameList').innerHTML = [...new Set(items.filter(it => !it.inactive).map(it => it.name).filter(Boolean))].map(n => `<option value="${esc(n)}">`).join('');
 }
 async function loadCustomOrders() {
   // Needed for the item-add picker below — loaded here too, not just on Items tab visits,
@@ -1232,14 +1311,14 @@ function renderOrderTotalsDisplay() {
 // Shows a variant picker the moment the typed name matches a variant-bearing catalog item —
 // same "match by exact name, then react" pattern consignment's stock-hint listener below uses.
 $('orderAddItemName').addEventListener('input', () => {
-  const match = items.find((it) => it.name === $('orderAddItemName').value.trim());
+  const match = items.find((it) => it.name === $('orderAddItemName').value.trim() && !it.inactive);
   const hasVariants = !!(match && match.variants && match.variants.length);
   $('orderAddItemVariantRow').hidden = !hasVariants;
   if (hasVariants) $('orderAddItemVariant').innerHTML = match.variants.map((v) => `<option value="${v.id}">${esc(variantLabel(v.values))}</option>`).join('');
 });
 $('orderAddItemBtn').onclick = () => {
   const name = $('orderAddItemName').value.trim();
-  const match = items.find((it) => it.name === name);
+  const match = items.find((it) => it.name === name && !it.inactive);
   if (!match) { $('orderAddItemName').focus(); toast('Pick an item from the list first'); return; }
   const hasVariants = !!(match.variants && match.variants.length);
   const variant = hasVariants ? match.variants.find((v) => v.id === $('orderAddItemVariant').value) : null;
@@ -2185,10 +2264,10 @@ async function loadEventFormExtras(ev) {
   $('categoryList').innerHTML = cats.map(c => `<option value="${esc(c)}">`).join('');
   $('evItemCatSelect').innerHTML = '<option value="">Choose a category…</option>' + cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
   renderEvCharityList();
-  // Excludes "custom — not for shows" items — they're always left off the Sell page at any
-  // event regardless of what's picked here, so listing them (as if picking them did
-  // something) would just be misleading.
-  evPickerItems = fullItems.filter((it) => !it.notForShows);
+  // Excludes "custom — not for shows" and inactive items — both are always left off the Sell
+  // page (inactive: everywhere, not just at events) regardless of what's picked here, so
+  // listing them (as if picking them did something) would just be misleading.
+  evPickerItems = fullItems.filter((it) => !it.notForShows && !it.inactive);
   renderEvItemScope();
   renderEvTagList();
 }
@@ -2823,7 +2902,7 @@ function buildPartnerCard(p) {
   const nameIn = card.querySelector('.cnItemName'), stockHint = card.querySelector('.cnItemStockHint');
   const variantRow = card.querySelector('.cnItemVariantRow'), variantSel = card.querySelector('.cnItemVariant');
   nameIn.addEventListener('input', () => {
-    const match = items.find((it) => it.name === nameIn.value.trim());
+    const match = items.find((it) => it.name === nameIn.value.trim() && !it.inactive);
     const hasVariants = !!(match && match.variants && match.variants.length);
     variantRow.hidden = !hasVariants;
     if (hasVariants) variantSel.innerHTML = match.variants.map((v) => `<option value="${v.id}">${esc(variantLabel(v.values))}</option>`).join('');
@@ -2831,7 +2910,7 @@ function buildPartnerCard(p) {
   });
   card.querySelector('.cnItemAdd').onclick = async () => {
     const name = card.querySelector('.cnItemName').value.trim();
-    const match = items.find((it) => it.name === name);
+    const match = items.find((it) => it.name === name && !it.inactive);
     if (!match) { card.querySelector('.cnItemName').focus(); toast('Pick an item from the list first'); return; }
     const hasVariants = !!(match.variants && match.variants.length);
     const variant = hasVariants ? match.variants.find((v) => v.id === variantSel.value) : null;
@@ -4364,7 +4443,7 @@ $('releaseNotesModal').addEventListener('click', e => { if (e.target === $('rele
 const HELP_SECTIONS = [
   { title: 'Calculator', body: 'Price an item from its materials, labor, and overhead, plus a markup/margin/multiplier. "Resale" items (bought ready-made) skip straight to a cost and sale price instead. Save an item here before it can be sold. The Pricing card\'s "Buy X get Y free" option sets up a promo for the item — of itself (e.g. buy 2 get 1 free) or of a different item (e.g. a free cookie with a coffee). It\'s never added automatically — once enough of the trigger item is in the Sell page ticket, adding the reward item yourself (same as adding anything else) prices that one at $0.' },
   { title: 'Materials', body: 'Your material library — enter a price once and every item using it recalculates when the price changes. Keep stock here up to date for low-stock warnings.' },
-  { title: 'Items', body: 'Every saved item, its current cost/price, and stock. Tag items with categories for charity rules and event item-scoping, and mark one "not for shows" to keep it off the Sell page at any event. An item can also have variants — your own dimensions (e.g. Color, Size) combined into every combination, each with its own stock and an optional price override — set up in the Calculator tab\'s Variants card; a variant-bearing item is sold, tagged, ordered, and consigned by the specific combination, not the item as a whole. An item can also be credited to a creator (Settings → Sales tracking → Creators) — e.g. a shared booth where everyone brings their own handmade items — so Reports → By creator can total up the material cost owed back to them from whatever of theirs sold. Price tags (an item\'s "Labels" button, or printed in bulk from the Sell/Events pages) can include a barcode, or a QR code a customer can scan with their phone to see the name and price — pick which from the tag-printing options, or print with neither — and optionally your logo (set one up in Settings → Branding first).' },
+  { title: 'Items', body: 'Every saved item, its current cost/price, and stock. Tag items with categories for charity rules and event item-scoping, and mark one "not for shows" to keep it off the Sell page at any event. An item can also have variants — your own dimensions (e.g. Color, Size) combined into every combination, each with its own stock and an optional price override — set up in the Calculator tab\'s Variants card; a variant-bearing item is sold, tagged, ordered, and consigned by the specific combination, not the item as a whole. An item can also be credited to a creator (Settings → Sales tracking → Creators) — e.g. a shared booth where everyone brings their own handmade items — so Reports → By creator can total up the material cost owed back to them from whatever of theirs sold. Price tags (an item\'s "Labels" button, or printed in bulk from the Sell/Events pages) can include a barcode, or a QR code a customer can scan with their phone to see the name and price — pick which from the tag-printing options, or print with neither — and optionally your logo (set one up in Settings → Branding first). Mark an item "Inactive" (in its editor, or in bulk below) once you\'ve stopped making/carrying it — it\'s hidden from the Sell page, Custom Orders, and Consignment everywhere, but stays in your catalog and past sales, and the Items tab\'s own "Show inactive" checkbox can still find it to reactivate. Checkboxes in the Items tab select items for a bulk action — assign a creator, change price by a percent, add/remove a category, mark inactive/active, or delete — applied to all of them at once.' },
   { title: 'Custom Orders', body: 'Made-to-order or custom pieces tracked from request to pickup (or shipment), separate from the regular catalog and event inventory. Its "Check out this order" button loads the order onto the Sell page ticket to ring up the actual sale.' },
   { title: 'Consignment', body: 'Inventory placed with a shop or gallery, picked from your regular item catalog — sending it to a partner comes out of that item’s stock right away, same as a sale (admin/manager only). Its price is imported from the item automatically but can be changed per send. "Sent" and "Sold" are editable right in each partner’s table — update them directly for a rotation or a batch of sales, no per-item screen needed. Each partner, and a running total across all of them at the top of the tab, shows how much you’re owed so far (sold × price, after commission) and the cost/retail value of what’s still on their shelf. Removing an entry adds whatever’s still unsold back to your stock. May not be included on every plan.' },
   { title: 'Sell', body: 'Ring up sales, tag them to an open event, and optionally email a receipt — add a customer’s email at checkout and they’ll also get a one-click link to opt into hearing about future fairs, added to your mailing list. Works offline too: a sale made with no connection queues up and syncs once you’re back online.' },

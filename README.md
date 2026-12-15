@@ -86,6 +86,11 @@ Working end to end, tested:
 - Settings → Sales tracking → Creators — a managed list a Calculator-tab item can be credited to
   (e.g. each maker in a shared booth), with a Reports → By creator breakdown of material cost
   owed back to them from whatever of theirs sold, by show. See "Reports" below.
+- Items tab: checkboxes and a bulk-action toolbar (assign a creator, change price by a percent,
+  add/remove a category, mark inactive/active, or delete selected items), and an "Inactive"
+  flag for an item no longer made/carried — hidden from the Sell page, Custom Orders, and
+  Consignment everywhere (not just at events, like "not for shows"), while staying in the
+  catalog, Items tab, and past sales, reversible anytime.
 
 Also working: an Electron desktop package — the same server and UI, running inside a native
 window with its own per-install database in the OS's standard app-data folder — and a GitHub

@@ -107,6 +107,14 @@ CREATE TABLE IF NOT EXISTS items (
   -- the Sell page's item grid at any event, regardless of that event's item_scope, without
   -- having to manage it per event. Still sellable normally when no event is open.
   not_for_shows INTEGER NOT NULL DEFAULT 0,
+  -- An item no longer made/carried — unlike not_for_shows above, this hides it from every
+  -- selling surface unconditionally: the Sell page (event or not), the Custom Orders and
+  -- Consignment "add item" pickers, a barcode/QR scan or lookup, and the main GET / item list
+  -- those all read from (see server/routes/items.js, which filters it out of that query
+  -- entirely rather than relying on every caller to check the flag itself). It stays fully
+  -- visible and editable in the Items tab (GET /full always includes it) and in Reports/past
+  -- sales, and can be flipped back off at any time — nothing about it is a delete.
+  inactive INTEGER NOT NULL DEFAULT 0,
   -- Free-text, for your own reference (care instructions, a supplier quirk, whatever) —
   -- never shown on the Sell page, same visibility as cost/materials.
   notes TEXT,
