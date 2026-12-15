@@ -359,9 +359,10 @@
   <section id="tab-orders" hidden>
     <div class="card">
       <h2>Custom Orders</h2>
-      <div class="help">Track made-to-order or custom pieces from request to pickup — separate from your regular catalog and event inventory. Ringing up the sale when it's picked up still happens on the Sell page as usual.</div>
-      <div class="row" style="grid-template-columns:1fr auto;gap:12px;margin-bottom:12px;align-items:center">
+      <div class="help">Track made-to-order or custom pieces from request to pickup — separate from your regular catalog and event inventory. Ringing up the sale when it's picked up still happens on the Sell page as usual. Once an order's status is "Picked up"/"Shipped," it's tucked out of this list — check "Show completed" (or filter by that status) to still review it.</div>
+      <div class="row" style="grid-template-columns:1fr auto auto;gap:12px;margin-bottom:12px;align-items:center">
         <input id="ordersSearch" placeholder="Search by customer or item…">
+        <label class="chk-field" style="margin:0;white-space:nowrap"><input type="checkbox" id="ordersShowCompleted"><span>Show completed</span></label>
         <select id="ordersStatusFilter">
           <option value="">All statuses</option>
           <option value="new">New</option>
