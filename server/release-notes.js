@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.15.1',
+    date: '2026-12-15',
+    notes: [
+      'Fixed the Items tab\'s column headers overlapping after the new select-all checkbox was added next to "Item" — a column-header alignment bug, not a data problem.',
+    ],
+  },
+  {
     version: '2.15.0',
     date: '2026-12-15',
     notes: [

@@ -198,6 +198,7 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 .items-table td { padding: 12px 8px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; vertical-align: top; }
 .items-table tr:last-child td { border-bottom: none; }
 .items-table th { padding: 0 8px 8px; white-space: nowrap; }
+.items-table th:not(.r) { text-align: left; }
 .items-table .iname { font-weight: 600; cursor: pointer; }
 .items-table .iname:hover { color: var(--accent); }
 .items-table .meta { font-size: 12px; color: var(--muted); }
