@@ -58,10 +58,10 @@ function defaultLineTaxRate(event, tender) {
 // three per line the same way the sale itself hides `profit`. Without this, a cashier could
 // back-calculate a line's exact profit from its charityAmt even though toPublicSale never
 // lists it directly.
-// personId/personName/materialCost are cost/accounting info — who's credited for a sale and
+// creatorId/creatorName/materialCost are cost/accounting info — who's credited for a sale and
 // its material cost basis — same visibility split as the charity fields: never shown on the
 // public (cashier-facing) receipt/sale shape, only in toFullSale below, which Reports uses.
-const stripLineCharity = (l) => { const { charityRule, charityPct, charityAmt, personId, personName, materialCost, ...rest } = l; return rest; };
+const stripLineCharity = (l) => { const { charityRule, charityPct, charityAmt, creatorId, creatorName, materialCost, ...rest } = l; return rest; };
 
 // Public shape: everything a receipt needs, nothing about profit margins. `soldBy` is
 // whatever was recorded at the time — if attribution was off then, it's null; turning the
@@ -213,10 +213,10 @@ router.post('/', requireLogin, (req, res) => {
     let lineName = l.name;
     // Snapshotted at checkout, same discipline as the variant label above — who's credited for
     // this sale, and what the item's own cost basis was at the time, never drifts later if the
-    // item gets reassigned, its cost changes, or the person is renamed/deleted. Reports' "owed
-    // to each person" breakdown (server/routes/reports.js) reads these straight off lines_json,
-    // never re-resolved live from the current item/person rows.
-    let personId = null, personName = null, materialCost = null;
+    // item gets reassigned, its cost changes, or the creator is renamed/deleted. Reports' "owed
+    // to each creator" breakdown (public/app.js's renderRptByCreator) reads these straight off
+    // lines_json, never re-resolved live from the current item/creator rows.
+    let creatorId = null, creatorName = null, materialCost = null;
     if (l.itemId) {
       const item = db.prepare('SELECT * FROM items WHERE id = ?').get(l.itemId);
       if (item) {
@@ -225,9 +225,9 @@ router.post('/', requireLogin, (req, res) => {
         const lineProfit = sub - item.cost * (Number(l.qty) || 0);
         profit += lineProfit;
         materialCost = item.cost;
-        if (item.person_id) {
-          personId = item.person_id;
-          personName = db.prepare('SELECT name FROM people WHERE id = ?').get(personId)?.name || null;
+        if (item.creator_id) {
+          creatorId = item.creator_id;
+          creatorName = db.prepare('SELECT name FROM creators WHERE id = ?').get(creatorId)?.name || null;
         }
         // Always decrement stock, test sale or not — items are split into independent real
         // and test catalogs (see schema.sql), so this only ever touches whichever side the
@@ -257,7 +257,7 @@ router.post('/', requireLogin, (req, res) => {
         }
       }
     }
-    finalLines.push({ itemId: l.itemId || null, variantId: variant ? variant.id : null, name: lineName, price: Number(l.price) || 0, qty: Number(l.qty) || 0, taxRate: Number(l.taxRate) || 0, discountType, discountValue, discountAmt: discAmt, charityRule, charityPct, charityAmt, personId, personName, materialCost });
+    finalLines.push({ itemId: l.itemId || null, variantId: variant ? variant.id : null, name: lineName, price: Number(l.price) || 0, qty: Number(l.qty) || 0, taxRate: Number(l.taxRate) || 0, discountType, discountValue, discountAmt: discAmt, charityRule, charityPct, charityAmt, creatorId, creatorName, materialCost });
   }
 
   // Off by default (see server/routes/settings.js) — a sale always goes through regardless of

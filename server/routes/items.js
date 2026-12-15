@@ -91,14 +91,14 @@ function promoFreeNamesByItem(rows) {
 // cleared) is the same as no promo at all, never "buy 0 get 0 free".
 const hasPromo = (r) => Number(r.promo_buy_qty) > 0 && Number(r.promo_get_qty) > 0;
 
-// Batch-resolves each item's assigned person's name (for display in the Items/Reports list) —
+// Batch-resolves each item's credited creator's name (for display in the Items/Reports list) —
 // same one-query-for-the-whole-page discipline as promoFreeNamesByItem above.
-function personNamesByItem(rows) {
-  const ids = [...new Set(rows.map((r) => r.person_id).filter(Boolean))];
+function creatorNamesByItem(rows) {
+  const ids = [...new Set(rows.map((r) => r.creator_id).filter(Boolean))];
   const map = new Map();
   if (!ids.length) return map;
   const placeholders = ids.map(() => '?').join(',');
-  for (const r of db.prepare(`SELECT id, name FROM people WHERE id IN (${placeholders})`).all(...ids)) map.set(r.id, r.name);
+  for (const r of db.prepare(`SELECT id, name FROM creators WHERE id IN (${placeholders})`).all(...ids)) map.set(r.id, r.name);
   return map;
 }
 
@@ -128,7 +128,7 @@ const toPublicItem = (r, categories, promoFreeName, variants) => ({
   variantGroups: JSON.parse(r.variant_groups_json || '[]'), variants: (variants || []).map((v) => toPublicVariant(v, r.price)),
 });
 
-const toFullItem = (r, categories, variants, personName) => ({
+const toFullItem = (r, categories, variants, creatorName) => ({
   id: r.id, name: r.name, itemNo: r.item_no, itemType: r.item_type, categories: categories || [], materials: JSON.parse(r.materials_json),
   costMode: r.cost_mode, minutes: r.minutes, rate: r.rate, overhead: r.overhead,
   mode: r.mode, pct: r.pct, round: r.round, override: r.override,
@@ -137,9 +137,9 @@ const toFullItem = (r, categories, variants, personName) => ({
   promoBuyQty: hasPromo(r) ? r.promo_buy_qty : null, promoGetQty: hasPromo(r) ? r.promo_get_qty : null, promoFreeItemId: hasPromo(r) ? r.promo_free_item_id || null : null,
   variantGroups: JSON.parse(r.variant_groups_json || '[]'), variants: (variants || []).map(toFullVariant),
   // Who made/supplied this item — cost/accounting-level info, so it's on the full shape only,
-  // never the public Sell-page one. personName is resolved by the caller (personNamesByItem),
+  // never the public Sell-page one. creatorName is resolved by the caller (creatorNamesByItem),
   // same convention as promoFreeName above.
-  personId: r.person_id || null, personName: personName || null,
+  creatorId: r.creator_id || null, creatorName: creatorName || null,
 });
 
 // Items are split into two fully independent catalogs by `test` — see schema.sql. Every
@@ -165,8 +165,8 @@ router.get('/full', requireReports, (req, res) => {
   const rows = db.prepare('SELECT * FROM items WHERE test = ? ORDER BY saved_at DESC').all(testFlag(req));
   const cats = categoriesByItem(rows.map((r) => r.id));
   const variants = variantsByItem(rows.map((r) => r.id));
-  const personNames = personNamesByItem(rows);
-  res.json(rows.map((r) => toFullItem(r, cats.get(r.id), variants.get(r.id), personNames.get(r.person_id))));
+  const creatorNames = creatorNamesByItem(rows);
+  res.json(rows.map((r) => toFullItem(r, cats.get(r.id), variants.get(r.id), creatorNames.get(r.creator_id))));
 });
 
 // A flat, spreadsheet-friendly export of the inventory-relevant fields — not the full
@@ -320,13 +320,13 @@ router.post('/', requireManageItems, (req, res) => {
     const target = db.prepare('SELECT id FROM items WHERE id = ? AND test = ?').get(b.promoFreeItemId, test);
     if (target) promoFreeItemId = target.id;
   }
-  // Who made/supplied this item (server/routes/people.js) — an unknown id (deleted since the
-  // editor loaded, or just invalid) is silently dropped to "unassigned" rather than failing the
+  // Who made/supplied this item (server/routes/creators.js) — an unknown id (deleted since the
+  // editor loaded, or just invalid) is silently dropped to "uncredited" rather than failing the
   // whole save, same posture as promoFreeItemId above.
-  let personId = null;
-  if (b.personId) {
-    const person = db.prepare('SELECT id FROM people WHERE id = ?').get(b.personId);
-    if (person) personId = person.id;
+  let creatorId = null;
+  if (b.creatorId) {
+    const creator = db.prepare('SELECT id FROM creators WHERE id = ?').get(b.creatorId);
+    if (creator) creatorId = creator.id;
   }
   const row = {
     id: itemId,
@@ -356,7 +356,7 @@ router.post('/', requireManageItems, (req, res) => {
     promo_get_qty: promoActive ? promoGetQty : null,
     promo_free_item_id: promoFreeItemId,
     variant_groups_json: JSON.stringify(sanitizeVariantGroups(b.variantGroups)),
-    person_id: personId,
+    creator_id: creatorId,
   };
   // Categories are a flat array of strings from the client — deduped, trimmed, empties
   // dropped. Replaces the full set for this item, same delete-then-insert pattern as
@@ -364,12 +364,12 @@ router.post('/', requireManageItems, (req, res) => {
   const categories = [...new Set((Array.isArray(b.categories) ? b.categories : []).map((c) => String(c).trim()).filter(Boolean))];
   const tx = db.transaction(() => {
     db.prepare(`
-      INSERT INTO items (id, name, item_no, item_type, materials_json, cost_mode, minutes, rate, overhead, mode, pct, round, override, stock, low, price, cost, saved_at, created_at, not_for_shows, notes, photo, test, promo_buy_qty, promo_get_qty, promo_free_item_id, variant_groups_json, person_id)
-      VALUES (@id, @name, @item_no, @item_type, @materials_json, @cost_mode, @minutes, @rate, @overhead, @mode, @pct, @round, @override, @stock, @low, @price, @cost, @saved_at, @created_at, @not_for_shows, @notes, @photo, @test, @promo_buy_qty, @promo_get_qty, @promo_free_item_id, @variant_groups_json, @person_id)
+      INSERT INTO items (id, name, item_no, item_type, materials_json, cost_mode, minutes, rate, overhead, mode, pct, round, override, stock, low, price, cost, saved_at, created_at, not_for_shows, notes, photo, test, promo_buy_qty, promo_get_qty, promo_free_item_id, variant_groups_json, creator_id)
+      VALUES (@id, @name, @item_no, @item_type, @materials_json, @cost_mode, @minutes, @rate, @overhead, @mode, @pct, @round, @override, @stock, @low, @price, @cost, @saved_at, @created_at, @not_for_shows, @notes, @photo, @test, @promo_buy_qty, @promo_get_qty, @promo_free_item_id, @variant_groups_json, @creator_id)
       ON CONFLICT(id) DO UPDATE SET name=@name, item_type=@item_type, materials_json=@materials_json, cost_mode=@cost_mode, minutes=@minutes,
         rate=@rate, overhead=@overhead, mode=@mode, pct=@pct, round=@round, override=@override, stock=@stock, low=@low,
         price=@price, cost=@cost, saved_at=@saved_at, not_for_shows=@not_for_shows, notes=@notes, photo=@photo, test=@test,
-        promo_buy_qty=@promo_buy_qty, promo_get_qty=@promo_get_qty, promo_free_item_id=@promo_free_item_id, variant_groups_json=@variant_groups_json, person_id=@person_id
+        promo_buy_qty=@promo_buy_qty, promo_get_qty=@promo_get_qty, promo_free_item_id=@promo_free_item_id, variant_groups_json=@variant_groups_json, creator_id=@creator_id
     `).run(row);
     db.prepare('DELETE FROM item_categories WHERE item_id = ?').run(row.id);
     const insertCat = db.prepare('INSERT OR IGNORE INTO item_categories (item_id, category) VALUES (?, ?)');
@@ -404,8 +404,8 @@ router.post('/', requireManageItems, (req, res) => {
     }
   });
   tx();
-  const savedPersonName = row.person_id ? db.prepare('SELECT name FROM people WHERE id = ?').get(row.person_id)?.name : null;
-  res.json(toFullItem(db.prepare('SELECT * FROM items WHERE id = ?').get(row.id), categories, variantsFor(row.id), savedPersonName));
+  const savedCreatorName = row.creator_id ? db.prepare('SELECT name FROM creators WHERE id = ?').get(row.creator_id)?.name : null;
+  res.json(toFullItem(db.prepare('SELECT * FROM items WHERE id = ?').get(row.id), categories, variantsFor(row.id), savedCreatorName));
 });
 
 // Clears item_categories and event_items for this item first — both reference items(id) with

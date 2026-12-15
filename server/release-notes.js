@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.14.1',
+    date: '2026-12-15',
+    notes: [
+      'Renamed "person"/"People" to "creator"/"Creators" throughout — the Calculator tab\'s item field, the Reports tab, and the managed list in Settings, which now lives under "Sales tracking" alongside the "Record which user rang up each sale" setting instead of its own separate card. Purely a rename — nothing about how it works changed, and existing assignments carry over automatically.',
+    ],
+  },
+  {
     version: '2.14.0',
     date: '2026-12-14',
     notes: [
