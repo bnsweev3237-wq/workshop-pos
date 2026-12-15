@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.16.0',
+    date: '2026-12-15',
+    notes: [
+      'Custom Orders now tucks a "Picked up"/"Shipped" order out of the main list automatically, so finished orders don\'t pile up next to the ones still in progress — check the new "Show completed" box, or filter by that status, to review them again. Nothing is deleted or moved out of reach, just out of the way by default.',
+    ],
+  },
+  {
     version: '2.15.1',
     date: '2026-12-15',
     notes: [

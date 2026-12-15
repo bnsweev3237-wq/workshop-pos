@@ -537,6 +537,12 @@ order, so the queue reads correctly either way. A shipping order with a charge s
 charge onto the current ticket as its own custom line, instead of retyping the amount there
 by hand.
 
+An order marked "Picked up" (or "Shipped") — the status track's last step either way — is
+tucked out of the main list automatically, so finished orders don't pile up next to the ones
+still in progress. Nothing is deleted or hidden for good: check the "Show completed" box above
+the list, or filter by that status, to review them again; the explicit status filter always
+wins over the checkbox, so filtering by "Picked up" shows exactly those regardless of it.
+
 ## Reports
 
 Reports is organized into sub-tabs (admin/manager/lead), sharing one date-range selector
