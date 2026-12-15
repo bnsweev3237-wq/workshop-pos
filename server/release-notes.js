@@ -15,6 +15,14 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.15.0',
+    date: '2026-12-15',
+    notes: [
+      'The Items tab now has checkboxes and a bulk-action toolbar: assign a creator, change the sale price by a percent, add/remove a category, mark inactive/active, or delete — all applied to every checked item at once.',
+      'New "Inactive" flag for items you\'ve stopped making/carrying — hides the item from the Sell page, Custom Orders, and Consignment everywhere (not just at events, like "not for shows" does), while it stays in your catalog, Items tab (toggle "Show inactive" to find it), and past sales, and can be turned back on anytime. Set it per item in the editor, or in bulk from the Items tab.',
+    ],
+  },
+  {
     version: '2.14.1',
     date: '2026-12-15',
     notes: [

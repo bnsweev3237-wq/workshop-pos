@@ -106,6 +106,10 @@
             <input type="checkbox" id="itemNotForShows">
             <span>Custom item — don't bring to shows <small style="color:var(--muted);font-weight:400">(left off the Sell page at any event; still sellable normally otherwise)</small></span>
           </label>
+          <label class="chk-field">
+            <input type="checkbox" id="itemInactive">
+            <span>Inactive — not being made/sold anymore <small style="color:var(--muted);font-weight:400">(hidden from the Sell page, Custom Orders, and Consignment everywhere; stays in your catalog and past sales, and can be turned back on anytime)</small></span>
+          </label>
           <label for="itemNotes" style="margin-top:12px">Notes <small style="color:var(--muted);font-weight:400">(for your own reference — never shown on the Sell page)</small></label>
           <textarea id="itemNotes" rows="2" style="width:100%;resize:vertical;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink)"></textarea>
         </div>
@@ -284,8 +288,9 @@
         <button class="btn sm" id="acceptAll">Accept all new prices</button>
       </div>
       <div class="banner" id="lowItemBanner" hidden><span id="lowItemText"></span></div>
-      <div class="row" style="grid-template-columns:1fr auto;gap:12px;margin-bottom:12px;align-items:center">
+      <div class="row" style="grid-template-columns:1fr auto auto;gap:12px;margin-bottom:12px;align-items:center">
         <input id="itemsSearch" placeholder="Search items…">
+        <label class="chk-field" style="margin:0;white-space:nowrap"><input type="checkbox" id="showInactiveItems"><span>Show inactive</span></label>
         <select id="itemsSort">
           <option value="name-asc">Name (A–Z)</option>
           <option value="name-desc">Name (Z–A)</option>
@@ -293,9 +298,31 @@
           <option value="added-asc">Date added (oldest)</option>
         </select>
       </div>
+      <div class="banner" id="itemsBulkBar" hidden style="background:var(--accent-soft);color:var(--ink)">
+        <span id="itemsBulkCount"></span>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <select id="itemsBulkAction">
+            <option value="">Bulk action…</option>
+            <option value="creator">Assign creator</option>
+            <option value="price">Change price by %</option>
+            <option value="category">Add/remove category</option>
+            <option value="inactive">Mark inactive</option>
+            <option value="active">Mark active</option>
+            <option value="delete">Delete</option>
+          </select>
+          <select id="itemsBulkCreatorSelect" hidden><option value="">— uncredited —</option></select>
+          <span id="itemsBulkPriceForm" hidden><input id="itemsBulkPricePct" type="number" step="1" placeholder="e.g. 10 or -15" style="width:90px"> %</span>
+          <span id="itemsBulkCategoryForm" hidden>
+            <input id="itemsBulkCategoryName" list="categoryList" placeholder="Category" style="width:140px">
+            <select id="itemsBulkCategoryOp"><option value="add">Add to selected</option><option value="remove">Remove from selected</option></select>
+          </span>
+          <button class="btn sm primary" id="itemsBulkApply">Apply</button>
+          <button class="btn sm" id="itemsBulkClear">Clear selection</button>
+        </div>
+      </div>
       <div class="scroll">
         <table class="items-table">
-          <thead><tr><th>Item</th><th class="r">Cost now</th><th class="r">Sales price</th><th class="r">Stock</th><th></th></tr></thead>
+          <thead><tr><th><input type="checkbox" id="itemsSelectAll" title="Select all"> Item</th><th class="r">Cost now</th><th class="r">Sales price</th><th class="r">Stock</th><th></th></tr></thead>
           <tbody id="itemRows"></tbody>
         </table>
       </div>

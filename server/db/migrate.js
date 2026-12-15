@@ -122,6 +122,7 @@ function migrate(db) {
   ensureColumn('items', 'promo_free_item_id', 'TEXT');
   ensureColumn('items', 'variant_groups_json', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn('items', 'creator_id', 'TEXT');
+  ensureColumn('items', 'inactive', 'INTEGER NOT NULL DEFAULT 0');
   // No REFERENCES clause here either, same reasoning as promo_free_item_id above — the app
   // validates variant_id against item_variants itself (server/routes/customOrders.js,
   // server/routes/consignment.js).

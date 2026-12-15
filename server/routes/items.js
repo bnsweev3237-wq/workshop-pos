@@ -27,14 +27,16 @@ const lookupLimiter = rateLimit({
 router.get('/lookup/:itemNo', lookupLimiter, (req, res) => {
   // test = 0: the test catalog is sandbox-only data, never meant to be reachable by a real
   // scan regardless of what mode the shop's own browser session happens to be in right now.
-  const row = db.prepare('SELECT name, price, photo FROM items WHERE item_no = ? AND test = 0').get(req.params.itemNo);
+  // inactive = 0: an old price tag for an item that's since been retired shouldn't resolve
+  // here either — same "hidden from every selling/lookup surface" rule as everywhere else.
+  const row = db.prepare('SELECT name, price, photo FROM items WHERE item_no = ? AND test = 0 AND inactive = 0').get(req.params.itemNo);
   if (row) return res.json({ name: row.name, price: row.price, photo: row.photo || '' });
   // Not a plain item's own number — try a variant's, falling back to its parent item's name/
   // photo with the variant's own label composed in, and its price override if it has one.
   const variant = db.prepare(`
     SELECT iv.values_json, iv.price_override, i.name AS item_name, i.price AS item_price, i.photo
     FROM item_variants iv JOIN items i ON i.id = iv.item_id
-    WHERE iv.item_no = ? AND i.test = 0
+    WHERE iv.item_no = ? AND i.test = 0 AND i.inactive = 0
   `).get(req.params.itemNo);
   if (!variant) return res.status(404).json({ error: 'not_found' });
   const label = variantLabel(JSON.parse(variant.values_json || '[]'));
@@ -140,6 +142,10 @@ const toFullItem = (r, categories, variants, creatorName) => ({
   // never the public Sell-page one. creatorName is resolved by the caller (creatorNamesByItem),
   // same convention as promoFreeName above.
   creatorId: r.creator_id || null, creatorName: creatorName || null,
+  // Unlike notForShows above, an inactive item is excluded outright from the public (Sell-page)
+  // item list's own query below — so there's nothing to carry on toPublicItem — but the Items
+  // tab still needs to know, to show/filter/reactivate it.
+  inactive: !!r.inactive,
 });
 
 // Items are split into two fully independent catalogs by `test` — see schema.sql. Every
@@ -150,7 +156,11 @@ const testFlag = (req) => (req.query.test === '1' ? 1 : 0);
 // Any logged-in user (admin or cashier): the Sell page's item grid. No cost, no materials,
 // no pricing formula — that split is enforced here regardless of who's asking.
 router.get('/', requireLogin, (req, res) => {
-  const rows = db.prepare('SELECT * FROM items WHERE test = ? ORDER BY saved_at DESC').all(testFlag(req));
+  // inactive = 0: an item marked inactive (Items tab) is retired from every selling surface —
+  // this is the one query that feeds all of them (Sell page grid, barcode/QR scan matching,
+  // and the event item picker, all built from this same list client-side) — rather than
+  // leaving it to every caller to filter the flag out for itself.
+  const rows = db.prepare('SELECT * FROM items WHERE test = ? AND inactive = 0 ORDER BY saved_at DESC').all(testFlag(req));
   const cats = categoriesByItem(rows.map((r) => r.id));
   const promoNames = promoFreeNamesByItem(rows);
   const variants = variantsByItem(rows.map((r) => r.id));
@@ -349,6 +359,7 @@ router.post('/', requireManageItems, (req, res) => {
     saved_at: Date.now(),
     created_at: Date.now(),
     not_for_shows: b.notForShows ? 1 : 0,
+    inactive: b.inactive ? 1 : 0,
     notes: String(b.notes || '').trim() || null,
     photo,
     test,
@@ -364,11 +375,11 @@ router.post('/', requireManageItems, (req, res) => {
   const categories = [...new Set((Array.isArray(b.categories) ? b.categories : []).map((c) => String(c).trim()).filter(Boolean))];
   const tx = db.transaction(() => {
     db.prepare(`
-      INSERT INTO items (id, name, item_no, item_type, materials_json, cost_mode, minutes, rate, overhead, mode, pct, round, override, stock, low, price, cost, saved_at, created_at, not_for_shows, notes, photo, test, promo_buy_qty, promo_get_qty, promo_free_item_id, variant_groups_json, creator_id)
-      VALUES (@id, @name, @item_no, @item_type, @materials_json, @cost_mode, @minutes, @rate, @overhead, @mode, @pct, @round, @override, @stock, @low, @price, @cost, @saved_at, @created_at, @not_for_shows, @notes, @photo, @test, @promo_buy_qty, @promo_get_qty, @promo_free_item_id, @variant_groups_json, @creator_id)
+      INSERT INTO items (id, name, item_no, item_type, materials_json, cost_mode, minutes, rate, overhead, mode, pct, round, override, stock, low, price, cost, saved_at, created_at, not_for_shows, inactive, notes, photo, test, promo_buy_qty, promo_get_qty, promo_free_item_id, variant_groups_json, creator_id)
+      VALUES (@id, @name, @item_no, @item_type, @materials_json, @cost_mode, @minutes, @rate, @overhead, @mode, @pct, @round, @override, @stock, @low, @price, @cost, @saved_at, @created_at, @not_for_shows, @inactive, @notes, @photo, @test, @promo_buy_qty, @promo_get_qty, @promo_free_item_id, @variant_groups_json, @creator_id)
       ON CONFLICT(id) DO UPDATE SET name=@name, item_type=@item_type, materials_json=@materials_json, cost_mode=@cost_mode, minutes=@minutes,
         rate=@rate, overhead=@overhead, mode=@mode, pct=@pct, round=@round, override=@override, stock=@stock, low=@low,
-        price=@price, cost=@cost, saved_at=@saved_at, not_for_shows=@not_for_shows, notes=@notes, photo=@photo, test=@test,
+        price=@price, cost=@cost, saved_at=@saved_at, not_for_shows=@not_for_shows, inactive=@inactive, notes=@notes, photo=@photo, test=@test,
         promo_buy_qty=@promo_buy_qty, promo_get_qty=@promo_get_qty, promo_free_item_id=@promo_free_item_id, variant_groups_json=@variant_groups_json, creator_id=@creator_id
     `).run(row);
     db.prepare('DELETE FROM item_categories WHERE item_id = ?').run(row.id);
@@ -406,6 +417,72 @@ router.post('/', requireManageItems, (req, res) => {
   tx();
   const savedCreatorName = row.creator_id ? db.prepare('SELECT name FROM creators WHERE id = ?').get(row.creator_id)?.name : null;
   res.json(toFullItem(db.prepare('SELECT * FROM items WHERE id = ?').get(row.id), categories, variantsFor(row.id), savedCreatorName));
+});
+
+// The Items tab's multi-select toolbar — one action applied to many items at once in a single
+// transaction. Each branch mirrors the exact logic its single-item counterpart already uses
+// elsewhere in this file (POST / above, DELETE /:id below), just batched over `ids` with an
+// IN (...) clause instead of touching one row — never a loop of individual API calls, so a
+// selection of hundreds of items is still one round trip and one atomic commit.
+router.post('/bulk', requireManageItems, (req, res) => {
+  const b = req.body || {};
+  const ids = Array.isArray(b.ids) ? [...new Set(b.ids.filter((id) => typeof id === 'string' && id))] : [];
+  if (!ids.length) return res.status(400).json({ error: 'no_items_selected' });
+  if (ids.length > 2000) return res.status(400).json({ error: 'too_many_items' });
+  const placeholders = ids.map(() => '?').join(',');
+
+  const fail = (code) => { const e = new Error(code); e.code = code; throw e; };
+  const tx = db.transaction(() => {
+    if (b.action === 'creator') {
+      // Same silent-fallback-to-uncredited posture as the single-item save above — an
+      // unknown/deleted creator id just clears the credit rather than failing the batch.
+      let creatorId = null;
+      if (b.creatorId) {
+        const creator = db.prepare('SELECT id FROM creators WHERE id = ?').get(b.creatorId);
+        if (creator) creatorId = creator.id;
+      }
+      db.prepare(`UPDATE items SET creator_id = ? WHERE id IN (${placeholders})`).run(creatorId, ...ids);
+    } else if (b.action === 'price') {
+      // Each item's own current price scales by the same percentage (positive = increase,
+      // negative = decrease) — never a flat amount, since the selection can mix very
+      // differently priced items. Floored at $0, rounded to the cent. Variant price overrides
+      // are untouched: the selection is items, not variants, and a variant with no override
+      // already rides the item's own price everywhere it's resolved (see toPublicVariant above).
+      const pct = Number(b.pct);
+      if (!Number.isFinite(pct) || pct <= -100) fail('invalid_pct');
+      const rows = db.prepare(`SELECT id, price FROM items WHERE id IN (${placeholders})`).all(...ids);
+      const update = db.prepare('UPDATE items SET price = ?, saved_at = ? WHERE id = ?');
+      const now = Date.now();
+      for (const r of rows) update.run(Math.max(0, Math.round(r.price * (1 + pct / 100) * 100) / 100), now, r.id);
+    } else if (b.action === 'inactive') {
+      db.prepare(`UPDATE items SET inactive = ? WHERE id IN (${placeholders})`).run(b.inactive ? 1 : 0, ...ids);
+    } else if (b.action === 'category') {
+      const category = String(b.category || '').trim();
+      if (!category) fail('invalid_category');
+      if (b.op === 'remove') {
+        db.prepare(`DELETE FROM item_categories WHERE category = ? AND item_id IN (${placeholders})`).run(category, ...ids);
+      } else {
+        const insertCat = db.prepare('INSERT OR IGNORE INTO item_categories (item_id, category) VALUES (?, ?)');
+        for (const id of ids) insertCat.run(id, category);
+      }
+    } else if (b.action === 'delete') {
+      // Same cleanup as DELETE /:id below, batched — see its own comments for why each step
+      // is there (detach vs. cascade, disabling any promo that named one of these as its
+      // reward item, etc.).
+      db.prepare(`DELETE FROM item_categories WHERE item_id IN (${placeholders})`).run(...ids);
+      db.prepare(`DELETE FROM event_items WHERE item_id IN (${placeholders})`).run(...ids);
+      db.prepare(`UPDATE custom_order_items SET variant_id = NULL WHERE variant_id IN (SELECT id FROM item_variants WHERE item_id IN (${placeholders}))`).run(...ids);
+      db.prepare(`UPDATE consignment_items SET variant_id = NULL WHERE variant_id IN (SELECT id FROM item_variants WHERE item_id IN (${placeholders}))`).run(...ids);
+      db.prepare(`DELETE FROM item_variants WHERE item_id IN (${placeholders})`).run(...ids);
+      db.prepare(`UPDATE custom_order_items SET item_id = NULL WHERE item_id IN (${placeholders})`).run(...ids);
+      db.prepare(`UPDATE items SET promo_buy_qty = NULL, promo_get_qty = NULL, promo_free_item_id = NULL WHERE promo_free_item_id IN (${placeholders})`).run(...ids);
+      db.prepare(`DELETE FROM items WHERE id IN (${placeholders})`).run(...ids);
+    } else {
+      fail('unknown_action');
+    }
+  });
+  try { tx(); } catch (e) { return res.status(400).json({ error: e.code || 'bulk_failed' }); }
+  res.json({ ok: true, action: b.action, count: ids.length });
 });
 
 // Clears item_categories and event_items for this item first — both reference items(id) with
