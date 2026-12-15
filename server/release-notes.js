@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.16.1',
+    date: '2026-12-15',
+    notes: [
+      'Actually fixed the Items tab header overlap this time — the previous fix (v2.15.1) addressed a text-align rule, but the real cause was the new select-all/row checkboxes inheriting the app\'s generic "every input fills its container" sizing with no override of their own, stretching them out and pushing the headers out of place.',
+    ],
+  },
+  {
     version: '2.16.0',
     date: '2026-12-15',
     notes: [
