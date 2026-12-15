@@ -579,12 +579,25 @@ across the ones that use it:
 - **Returns**: every return in the range — see "Returns" above for what a return actually is
   and how it's netted into every other sub-tab here. This one is just its own record of each.
 
-**Export accounting CSV**, next to Export PDF, downloads the currently-filtered date range's
-sales and returns as a ledger-style CSV — one row per transaction (date, type, event, tender,
-card processor, subtotal/tax/fee/total/profit, sold by), returns as negative amounts — for
-handing to an accountant or importing into bookkeeping software. Separate from (and simpler
-than) the Items/Materials CSV export under "CSV import/export" below, which is for inventory,
-not transactions.
+**Printable reports**: "Print this section" turns whichever sub-tab is open into its own
+clean, letterhead-topped document — proper headings and tables, not a printed screenshot of
+the interactive dashboard (its clickable drill-down rows, stat tiles, and search boxes don't
+belong on paper). "Print full report" does the same for every sub-tab at once, combined into
+one document with each section starting on its own printed page. Both reuse the browser's own
+print-to-PDF (pick "Save as PDF" in the print dialog) — the same mechanism packing lists and
+purchase orders already use, so there's no bundled PDF library and it keeps working fully
+offline on a standalone install. Every section recomputes from whatever Reports already has
+loaded for the current date range/test mode, so what prints always matches what's on screen
+at that moment; the three bar charts (revenue by day, event trend, tax by day) are carried
+over as-is from the live tab rather than redrawn, since they're already just plain, non-
+interactive markup.
+
+**Export accounting CSV**, next to the print buttons, downloads the currently-filtered date
+range's sales and returns as a ledger-style CSV — one row per transaction (date, type, event,
+tender, card processor, subtotal/tax/fee/total/profit, sold by), returns as negative amounts —
+for handing to an accountant or importing into bookkeeping software. Separate from (and
+simpler than) the Items/Materials CSV export under "CSV import/export" below, which is for
+inventory, not transactions.
 
 ## Test mode
 
