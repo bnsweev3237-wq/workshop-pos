@@ -453,9 +453,13 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
     --accent-soft: color-mix(in srgb, var(--accent) 10%, #fff);
   }
   body { background: #fff; }
-  header, .tabs, .app-footer, #rptExportPdf, .toast, .modal, .seg#rptRangeSeg, .rpt-bar-tip { display: none !important; }
+  header, .tabs, .app-footer, #rptExportPdf, #rptExportFullReport, .toast, .modal, .seg#rptRangeSeg, .rpt-bar-tip { display: none !important; }
   .wrap { padding: 0; max-width: none; }
   .card { box-shadow: none; border: 1px solid #ccc; break-inside: avoid; }
+  /* The report card is one long document, not a single card-sized chunk like everything else
+     break-inside: avoid above is meant for — override it so each .rpt-print-section inside is
+     free to break across pages on its own (page-break-before: always, further down). */
+  #reportPrintCard { break-inside: auto; border: none; }
 }
 /* Logo + business name printed at the top of a document, when branding is set (Settings →
    Branding) — otherwise the card just starts at its own title, no empty bar. */
@@ -466,23 +470,33 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
    they print regardless of which tab happens to be open — shown only while actively printing,
    with everything else on the page hidden for that moment (toggled in app.js, restored right
    after via the 'afterprint' event). */
-.packing-list-print, .price-tags-print, .purchase-order-print { display: none; }
+.packing-list-print, .price-tags-print, .purchase-order-print, .report-print { display: none; }
 body.printing-packing-list #packingListCard,
 body.printing-price-tags #priceTagsCard,
-body.printing-purchase-order #purchaseOrderCard {
+body.printing-purchase-order #purchaseOrderCard,
+body.printing-report #reportPrintCard {
   display: block !important;
 }
 body.printing-packing-list > :not(#packingListCard),
 body.printing-price-tags > :not(#priceTagsCard),
-body.printing-purchase-order > :not(#purchaseOrderCard) {
+body.printing-purchase-order > :not(#purchaseOrderCard),
+body.printing-report > :not(#reportPrintCard) {
   display: none !important;
 }
+/* One section per Reports sub-tab (Overview, By item, Events, …) when printing the full
+   report — each starts on its own page rather than running together, since a shop with a lot
+   of sales history can make any one section several pages on its own. The very first section
+   doesn't get a leading blank page (:not(:first-child)); a single-section print ("Print this
+   section") only ever renders one anyway, so this is a no-op there. */
+.rpt-print-section:not(:first-child) { page-break-before: always; }
+.rpt-print-section h2 { margin-top: 0; }
+.rpt-print-section h3 { margin: 18px 0 8px; font-size: 14px; }
 /* Same small Craftium mark as the app footer/sign-in screen, independent of whatever
    business-name letterhead a document itself has — see the comment above .craftium-credit.
-   Hidden outside an actual print: the packing list/price tags/purchase order cards it lives in
-   are already screen-hidden the rest of the time, but the Reports one is injected straight
-   into the always-visible live tab just for the moment of printing, so this needs its own
-   print-only visibility rather than relying on a parent being hidden. */
+   Hidden outside an actual print: every print-only card above is already screen-hidden the
+   rest of the time, so this needs its own print-only visibility too, rather than relying on
+   a parent being hidden (same reasoning, just generalized now that Reports has its own card
+   like the others instead of printing the live tab in place). */
 .print-credit { display: none; }
 @media print {
   .print-credit { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }

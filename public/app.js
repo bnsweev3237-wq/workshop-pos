@@ -3384,27 +3384,6 @@ async function renderRptSubscribers() {
 }
 $('rptSubscriberExport').onclick = () => { window.open('/api/subscribers/export', '_blank'); };
 
-// PDF export: the browser's own print-to-PDF, not a bundled PDF library — this app needs to
-// keep working fully offline on a standalone install, so it can't depend on a CDN script.
-$('rptExportPdf').onclick = () => {
-  const bodies = [...document.querySelectorAll('#tab-reports .rpt-cost-body, #tab-reports .rpt-ev-body')];
-  const prevHidden = bodies.map(el => el.hidden);
-  bodies.forEach(el => { el.hidden = false; });
-  // Reports has no dedicated print-only card like the packing list/price tags/purchase order
-  // do (it prints the live tab itself), so the credit is added just for this print and removed
-  // right after — same mark, same reasoning, see .print-credit in styles.css.
-  const credit = document.createElement('div');
-  credit.className = 'print-credit';
-  credit.innerHTML = '<img src="/icons/icon-192.png" alt=""><span>Powered by Craftium</span>';
-  $('tab-reports').appendChild(credit);
-  const restore = () => {
-    bodies.forEach((el, i) => { el.hidden = prevHidden[i]; });
-    credit.remove();
-    window.removeEventListener('afterprint', restore);
-  };
-  window.addEventListener('afterprint', restore);
-  window.print();
-};
 // A small local CSV cell-escaper/builder — same RFC4180 rule as server/lib/csv.js (quote a
 // cell that contains a comma, quote, or newline; double up any quote inside it), just kept in
 // the client since this is the only place it's needed and there's nothing to share with the
@@ -3694,6 +3673,180 @@ function renderRptReturns(inRange) {
   }
 }
 
+// ---------- Printable report (its own document, not the live interactive dashboard) ----------
+// Each builder below recomputes straight from whatever Reports already has loaded
+// (fullSales/items/lib/events/appSettings/voidedSales) and the current date range/test mode —
+// same source of truth as the live tabs, just as plain headings + tables rather than the
+// dashboard's clickable drill-down rows, which don't belong on paper. The three bar charts
+// (revenue/day, event trend, tax/day) are the one exception: their already-rendered HTML is
+// pure, non-interactive divs, so it's lifted straight from the live tab instead of re-deriving
+// the day/week/month bucketing a second time just for print.
+const RPT_SECTION_LABEL = {
+  overview: 'Overview', byuser: 'By salesperson', byitem: 'By item', bycreator: 'By creator',
+  events: 'Events', inventory: 'Inventory', tax: 'Tax', voids: 'Voids', returns: 'Returns',
+};
+const RPT_ALL_SECTIONS = Object.keys(RPT_SECTION_LABEL);
+function reportTableHtml(headers, rows) {
+  if (!rows.length) return '<div class="hint">No data for this section.</div>';
+  return `<table class="items-table"><thead><tr>${headers.map((h, i) => `<th${i > 0 ? ' class="r"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>${
+    rows.map((r) => `<tr>${r.map((c, i) => `<td${i > 0 ? ' class="r"' : ''}>${c}</td>`).join('')}</tr>`).join('')
+  }</tbody></table>`;
+}
+function reportOverviewHtml() {
+  let html = `<div class="stat-grid">${$('rptStats').innerHTML}</div>`;
+  if (!$('rptChart').hidden && $('rptChart').innerHTML) html += `<h3>Revenue by day</h3><div class="rpt-chart">${$('rptChart').innerHTML}</div>`;
+  if (!$('rptTopList').hidden && $('rptTopList').innerHTML) html += `<h3>Top items</h3><div>${$('rptTopList').innerHTML}</div>`;
+  html += `<h3>Payment type</h3><div class="stat-grid">${$('rptTender').innerHTML}</div>`;
+  if (!$('rptCardProcessorsCard').hidden) html += `<h3>By card processor</h3><div class="stat-grid">${$('rptCardProcessors').innerHTML}</div>`;
+  if ($('rptSubscriberStats').innerHTML) html += `<h3>Mailing list</h3><div class="stat-grid">${$('rptSubscriberStats').innerHTML}</div>`;
+  return html;
+}
+function reportByUserHtml(inRange) {
+  if (!appSettings.trackSaleAttribution) return '<div class="hint">Off — turn on "Record which user rang up each sale" in Settings to see this.</div>';
+  const map = new Map();
+  for (const s of inRange) {
+    const key = s.soldBy || 'Unknown';
+    const entry = map.get(key) || { name: key, qty: 0, revenue: 0, profit: 0 };
+    entry.qty += 1; entry.revenue += num(s.total); entry.profit += num(s.profit);
+    map.set(key, entry);
+  }
+  const rows = [...map.values()].sort((a, b) => b.profit - a.profit).map((r) => [
+    esc(r.name), r.qty, money(r.revenue), money(r.profit), money(r.qty ? r.revenue / r.qty : 0),
+  ]);
+  return reportTableHtml(['Salesperson', 'Sales', 'Revenue', 'Profit', 'Avg sale'], rows);
+}
+function reportByItemHtml(inRange) {
+  const rows = buildItemBreakdown(inRange).map((r) => {
+    const profit = r.revenue - r.cost;
+    const margin = r.hasCost && r.revenue > 0 ? (profit / r.revenue * 100).toFixed(0) + '%' : '—';
+    return [esc(r.name), r.qty, money(r.revenue), r.hasCost ? money(r.cost) : '—', r.hasCost ? money(profit) : '—', margin];
+  });
+  return reportTableHtml(['Item', 'Qty', 'Revenue', 'Cost', 'Profit', 'Margin'], rows);
+}
+function reportByCreatorHtml(inRange) {
+  const creators = new Map();
+  for (const s of inRange) {
+    for (const l of s.lines) {
+      if (!l.creatorId) continue;
+      const entry = creators.get(l.creatorId) || { name: l.creatorName || 'Unknown', owed: 0, shows: new Set() };
+      entry.owed += num(l.materialCost) * num(l.qty);
+      entry.shows.add(s.eventId || '');
+      creators.set(l.creatorId, entry);
+    }
+  }
+  const rows = [...creators.values()].sort((a, b) => b.owed - a.owed).map((r) => [esc(r.name), r.shows.size, money(r.owed)]);
+  return reportTableHtml(['Creator', 'Shows', 'Owed'], rows);
+}
+function reportEventsHtml() {
+  const evs = events.filter((e) => !!e.test === testMode).slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+  const rows = evs.map((ev) => {
+    const evSalesList = fullSales.filter((s) => s.eventId === ev.id && !!s.test === testMode);
+    const revenue = evSalesList.reduce((n, s) => n + num(s.total), 0);
+    const grossProfit = evSalesList.reduce((n, s) => n + num(s.profit), 0);
+    const charityDue = evSalesList.reduce((n, s) => n + num(s.charityDue), 0);
+    const cardFees = evSalesList.reduce((n, s) => n + num(s.cardFee), 0);
+    const cost = num(ev.cost) + num(ev.expensesTotal || 0);
+    const net = grossProfit - cost - cardFees;
+    return [
+      esc((ev.name || 'Event') + (ev.status === 'open' ? ' (open)' : '')),
+      ev.start ? new Date(ev.start + 'T00:00:00').toLocaleDateString() : '—',
+      evSalesList.length, money(revenue), money(grossProfit), money(cost),
+      cardFees > 0 ? money(cardFees) : '—', charityDue > 0 ? money(charityDue) : '—', money(net),
+    ];
+  });
+  let html = reportTableHtml(['Event', 'Date', 'Sales', 'Revenue', 'Gross profit', 'Cost', 'Card fees', 'Charity due', 'True profit'], rows);
+  if (!$('rptEventTrend').hidden && $('rptEventTrend').innerHTML) html += `<h3>Event trend (true profit, ended events)</h3><div class="rpt-chart">${$('rptEventTrend').innerHTML}</div>`;
+  return html;
+}
+function reportInventoryHtml() {
+  let html = '<div class="hint">A snapshot of right now — not limited by the date range above.</div>';
+  html += `<div class="stat-grid">${$('rptInvStats').innerHTML}</div>`;
+  const itemRows = items.map((it) => {
+    const stock = num(it.stock);
+    return [esc(it.name), stock, money(num(it.price)), money(stock * num(it.price)), money(stock * num(it.cost))];
+  });
+  html += `<h3>Items</h3>${reportTableHtml(['Item', 'Stock', 'Price', 'Potential revenue', 'Stock value (cost)'], itemRows)}`;
+  const matRows = lib.map((m) => {
+    const stock = num(m.stock), unit = unitCost(m);
+    return [esc(m.name), stock, money(unit), money(stock * unit)];
+  });
+  html += `<h3>Materials</h3>${reportTableHtml(['Material', 'Stock', 'Unit cost', 'Value'], matRows)}`;
+  const reorderRows = [
+    ...items.filter((it) => isLow(it.stock, it.low)).map((it) => [esc(it.name), 'Item', num(it.stock), it.low]),
+    ...lib.filter((m) => isLow(m.stock, m.low)).map((m) => [esc(m.name), 'Material', num(m.stock), m.low]),
+  ];
+  if (reorderRows.length) html += `<h3>Needs ordering</h3>${reportTableHtml(['Name', 'Type', 'On hand', 'Low at'], reorderRows)}`;
+  return html;
+}
+function reportTaxHtml(inRange) {
+  let html = `<div class="stat-grid">${$('rptTaxStats').innerHTML}</div>`;
+  if (!$('rptTaxChart').hidden && $('rptTaxChart').innerHTML) html += `<h3>Tax collected by day</h3><div class="rpt-chart">${$('rptTaxChart').innerHTML}</div>`;
+  const map = new Map();
+  for (const s of inRange) {
+    const included = !!s.taxIncluded;
+    for (const l of s.lines) {
+      const rate = num(l.taxRate);
+      if (rate <= 0) continue;
+      const { sub, tax } = lineTaxSplit(l, included);
+      const entry = map.get(rate) || { rate, taxable: 0, tax: 0 };
+      entry.taxable += sub; entry.tax += tax;
+      map.set(rate, entry);
+    }
+  }
+  const rateRows = [...map.values()].sort((a, b) => b.tax - a.tax).map((r) => [`${r.rate}%`, money(r.taxable), money(r.tax)]);
+  html += `<h3>By tax rate</h3>${reportTableHtml(['Rate', 'Taxable sales', 'Tax collected'], rateRows)}`;
+  return html;
+}
+function reportVoidsHtml(start, end) {
+  const rows = voidedSales.filter((v) => !!v.test === testMode && (v.voidedAt || 0) >= start && (v.voidedAt || 0) <= end)
+    .slice().sort((a, b) => b.voidedAt - a.voidedAt)
+    .map((v) => [
+      `${esc(new Date(v.voidedAt).toLocaleString())}<br><small style="color:var(--muted)">Sold by ${esc(v.soldBy || 'unknown')} · voided by ${esc(v.voidedBy || 'unknown')}</small>`,
+      money(v.total), money(v.profit),
+    ]);
+  return reportTableHtml(['Voided', 'Amount', 'Profit lost'], rows);
+}
+function reportReturnsHtml(inRange) {
+  const rows = inRange.filter((s) => s.isReturn).slice().sort((a, b) => b.createdAt - a.createdAt).map((r) => {
+    const itemsStr = r.lines.map((l) => `${-num(l.qty)} × ${esc(l.name)}`).join(', ');
+    return [
+      `${esc(new Date(r.createdAt).toLocaleString())} — ${itemsStr}<br><small style="color:var(--muted)">Processed by ${esc(r.soldBy || 'unknown')}${r.reason ? ` · ${esc(r.reason)}` : ''}</small>`,
+      money(-num(r.total)), money(num(r.profit)),
+    ];
+  });
+  return reportTableHtml(['Returned', 'Refunded', 'Profit reversed'], rows);
+}
+function reportSectionBodyHtml(key, inRange, start, end) {
+  switch (key) {
+    case 'overview': return reportOverviewHtml();
+    case 'byuser': return reportByUserHtml(inRange);
+    case 'byitem': return reportByItemHtml(inRange);
+    case 'bycreator': return reportByCreatorHtml(inRange);
+    case 'events': return reportEventsHtml();
+    case 'inventory': return reportInventoryHtml();
+    case 'tax': return reportTaxHtml(inRange);
+    case 'voids': return reportVoidsHtml(start, end);
+    case 'returns': return reportReturnsHtml(inRange);
+    default: return '';
+  }
+}
+// One <section> per requested key, each starting on its own printed page except the first
+// (see .rpt-print-section:not(:first-child) in styles.css) — a single-section print just
+// never triggers that rule since there's only one.
+function fillReportPrintCard(keys) {
+  const { start, end } = rptWindow(rptRange);
+  const inRange = fullSales.filter((s) => !!s.test === testMode && (s.createdAt || 0) >= start && (s.createdAt || 0) <= end);
+  const fmtDate = (ms) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  $('reportPrintTitle').textContent = keys.length > 1 ? 'Sales Report' : RPT_SECTION_LABEL[keys[0]];
+  $('reportPrintSub').textContent = `${fmtDate(start)} – ${fmtDate(end)}${testMode ? ' · test mode' : ''}`;
+  $('reportPrintBody').innerHTML = keys.map((k) => `<section class="rpt-print-section"><h2>${esc(RPT_SECTION_LABEL[k])}</h2>${reportSectionBodyHtml(k, inRange, start, end)}</section>`).join('');
+  fillLetterhead('rptLetterhead', 'rptLetterheadLogo', 'rptLetterheadName');
+}
+// PDF, either way: the browser's own print-to-PDF, not a bundled PDF library — this app needs
+// to keep working fully offline on a standalone install, so it can't depend on a CDN script.
+$('rptExportPdf').onclick = () => { printFromCard('printing-report', 'reportPrintCard', () => fillReportPrintCard([rptTab])); };
+$('rptExportFullReport').onclick = () => { printFromCard('printing-report', 'reportPrintCard', () => fillReportPrintCard(RPT_ALL_SECTIONS)); };
+
 document.querySelectorAll('#rptRangeSeg button').forEach(b => b.onclick = () => { rptRange = b.dataset.range; document.querySelectorAll('#rptRangeSeg button').forEach(x => x.classList.toggle('on', x === b)); renderReports(); });
 
 // ---------- Settings: sales tracking ----------
@@ -3843,6 +3996,7 @@ function applyBranding() {
   if (branding.logo) $('loginBrandLogo').src = branding.logo;
   fillLetterhead('packingLetterhead', 'packingLetterheadLogo', 'packingLetterheadName');
   fillLetterhead('poLetterhead', 'poLetterheadLogo', 'poLetterheadName');
+  fillLetterhead('rptLetterhead', 'rptLetterheadLogo', 'rptLetterheadName');
   refreshTagLogoCheckboxes();
 }
 function renderBrandSwatches() {
@@ -4463,7 +4617,7 @@ const HELP_SECTIONS = [
   { title: 'Consignment', body: 'Inventory placed with a shop or gallery, picked from your regular item catalog — sending it to a partner comes out of that item’s stock right away, same as a sale (admin/manager only). Its price is imported from the item automatically but can be changed per send. "Sent" and "Sold" are editable right in each partner’s table — update them directly for a rotation or a batch of sales, no per-item screen needed. Each partner, and a running total across all of them at the top of the tab, shows how much you’re owed so far (sold × price, after commission) and the cost/retail value of what’s still on their shelf. Removing an entry adds whatever’s still unsold back to your stock. May not be included on every plan.' },
   { title: 'Sell', body: 'Ring up sales, tag them to an open event, and optionally email a receipt — add a customer’s email at checkout and they’ll also get a one-click link to opt into hearing about future fairs, added to your mailing list. Works offline too: a sale made with no connection queues up and syncs once you’re back online.' },
   { title: 'Events', body: 'Set up an event (space cost — $0 is fine, dates, tax rates, item scope, a price adjustment) to track break-even live. Add expenses beyond the space cost, and charity-giving rules, from the event’s own edit panel — the gear icon, available whether the event is upcoming, live, or already in its past-events history, so an expense can be added before, during, or after. Draft events can be cloned for a recurring market.' },
-  { title: 'Reports', body: 'Revenue, profit, and tax over a date range; cost/profit by item and by salesperson; material cost owed to each creator, by show (see Items); every event’s "true profit" and a trend of it over time; inventory value; voids and returns; and your mailing-list signups, exportable as a CSV.' },
+  { title: 'Reports', body: 'Revenue, profit, and tax over a date range; cost/profit by item and by salesperson; material cost owed to each creator, by show (see Items); every event’s "true profit" and a trend of it over time; inventory value; voids and returns; and your mailing-list signups, exportable as a CSV. "Print this section" turns whichever sub-tab you\'re on into a clean, letterhead-topped document (your browser\'s own print-to-PDF — pick "Save as PDF" in the print dialog); "Print full report" does the same for every section at once, each starting on its own page.' },
   { title: 'Settings', body: 'Admin-only: accounts and roles, branding, email alerts (used for receipt emails and the low-stock digest), card processors, tax presets, backups, and license status. "Allow stock to go negative" (Inventory) is on by default — a sale, manual Sell, or consignment send always goes through even past what\'s on record; turn it off to block those instead once an item or variant would drop below 0. On the hosted platform, a "Billing" card also appears here once subscription payment is set up, for managing your own plan.' },
 ];
 function renderHelp() {

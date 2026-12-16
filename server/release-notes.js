@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.17.0',
+    date: '2026-12-15',
+    notes: [
+      'Reports now has real printable documents instead of printing the live dashboard as-is: "Print this section" turns whichever sub-tab you\'re on into a clean, letterhead-topped report (your browser\'s own print-to-PDF — choose "Save as PDF" in the print dialog, same as packing lists and purchase orders already work), and the new "Print full report" button does the same for every section — Overview, By salesperson, By item, By creator, Events, Inventory, Tax, Voids, and Returns — combined into one document, each section starting on its own page.',
+    ],
+  },
+  {
     version: '2.16.1',
     date: '2026-12-15',
     notes: [
