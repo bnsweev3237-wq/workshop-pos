@@ -1186,6 +1186,23 @@
       <div id="variantPickList"></div>
     </div>
   </div>
+
+  <div class="modal" id="orderToConsignModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" style="max-width:480px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h2 style="margin:0">Send to consignment</h2>
+        <button class="icon-btn" id="orderToConsignClose" title="Close">×</button>
+      </div>
+      <div class="hint" style="margin-top:-4px;margin-bottom:10px">Sends every item in this order to a partner's shelf instead of fulfilling it directly — each line comes out of that item's stock right away, same as a normal consignment send, and the order itself gets marked "Picked up" with a note recording where it went.</div>
+      <label for="orderToConsignPartner">Partner</label>
+      <select id="orderToConsignPartner"></select>
+      <div id="orderToConsignPreview" style="margin-top:12px"></div>
+      <div class="btn-row">
+        <button class="btn primary sm" id="orderToConsignSend">Send to consignment</button>
+        <button class="btn sm" id="orderToConsignCancel">Cancel</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- ===== Login / first-run setup ===== -->

@@ -1217,6 +1217,7 @@ function renderCustomOrders() {
       <td><select class="statusSel"></select></td>
       <td class="acts">
         ${o.items && o.items.length ? '<button class="btn sm primary checkoutOrder">Check out</button>' : ''}
+        ${hasConsignment && o.items && o.items.length ? '<button class="btn sm toConsignment">→ Consignment</button>' : ''}
         ${o.fulfillment === 'ship' && num(o.shippingCost) > 0 ? '<button class="btn sm shipToTicket">Add shipping to ticket</button>' : ''}
         <button class="btn sm edit">Edit</button><button class="icon-btn del" title="Delete">×</button>
       </td>`;
@@ -1249,6 +1250,8 @@ function renderCustomOrders() {
     if (shipBtn) shipBtn.onclick = () => addShippingToTicket(o);
     const checkoutBtn = tr.querySelector('.checkoutOrder');
     if (checkoutBtn) checkoutBtn.onclick = () => checkoutOrder(o);
+    const toConsignBtn = tr.querySelector('.toConsignment');
+    if (toConsignBtn) toConsignBtn.onclick = () => openOrderToConsignModal(o);
     tr.querySelector('.edit').onclick = () => fillOrderForm(o);
     tr.querySelector('.del').onclick = async () => {
       if (!await askConfirm(`Delete this custom order for “${o.customerName || 'this customer'}”?`, 'Delete order')) return;
@@ -1424,6 +1427,55 @@ async function checkoutOrder(o) {
   setMobileCartOpen(true);
   toast(`Loaded “${o.customerName || 'the order'}” onto the ticket — complete the sale to mark it paid`);
 }
+
+// Sends every line in this order to a consignment partner's shelf instead of fulfilling it
+// directly — e.g. the customer backed out, or it makes more sense to put the finished pieces
+// in a partner's shop than hold them. Reuses the exact same POST /api/consignment/items each
+// line already goes through on the Consignment tab's own "send inventory" form, so stock
+// decrements and the cost/price snapshot work identically either way — nothing custom here.
+let orderToConsignTarget = null;
+async function openOrderToConsignModal(o) {
+  orderToConsignTarget = o;
+  if (!consignPartners.length) {
+    try { consignPartners = await api('GET', '/api/consignment/partners'); } catch { /* offline — the select below just stays empty, same as "no partners yet" */ }
+  }
+  if (!consignPartners.length) { toast('Add a consignment partner first, on the Consignment tab'); return; }
+  $('orderToConsignPartner').innerHTML = consignPartners.map((p) => `<option value="${p.id}">${esc(p.name || 'Unnamed partner')}</option>`).join('');
+  $('orderToConsignPreview').innerHTML = o.items.map((l) => `<div class="line"><span>${esc(l.itemName)} × ${num(l.qty)}</span><span>${money(num(l.price) * num(l.qty))}</span></div>`).join('');
+  $('orderToConsignModal').hidden = false;
+}
+function closeOrderToConsignModal() { $('orderToConsignModal').hidden = true; orderToConsignTarget = null; }
+$('orderToConsignClose').onclick = $('orderToConsignCancel').onclick = closeOrderToConsignModal;
+$('orderToConsignModal').addEventListener('click', (e) => { if (e.target === $('orderToConsignModal')) closeOrderToConsignModal(); });
+$('orderToConsignSend').onclick = async () => {
+  const o = orderToConsignTarget;
+  if (!o) return;
+  const partnerId = $('orderToConsignPartner').value;
+  if (!partnerId) { toast('Pick a partner first'); return; }
+  const partner = consignPartners.find((p) => p.id === partnerId);
+  const ok = await askConfirm(
+    `Send all ${o.items.length} item${o.items.length === 1 ? '' : 's'} from this order to “${partner?.name || 'this partner'}”? Each one comes out of its own stock right away, and this order gets marked “Picked up.”`,
+    'Send to consignment',
+  );
+  if (!ok) return;
+  try {
+    // Sequential, not Promise.all — if stock runs out partway through (blocked, if "Allow
+    // stock to go negative" is off), whichever lines already went through stay sent; there's
+    // no compensating rollback, so the error below says exactly that rather than implying an
+    // all-or-nothing failure.
+    for (const line of o.items) {
+      await api('POST', '/api/consignment/items', {
+        partnerId, itemId: line.itemId || null, variantId: line.variantId || null,
+        name: line.itemName, qtySent: line.qty, price: line.price,
+      });
+    }
+    const note = `Sent to consignment (${partner?.name || 'partner'}) on ${new Date().toLocaleDateString()}.`;
+    await api('POST', '/api/custom-orders', { ...o, status: 'picked_up', notes: [o.notes, note].filter(Boolean).join(' ') });
+    toast('Order sent to consignment');
+    closeOrderToConsignModal();
+    await Promise.all([loadCustomOrders(), loadConsignment().catch(() => {}), loadPosItems()]);
+  } catch (e) { toast(e.message || 'Could not send every line — whatever already went through stays sent; try again for the rest.'); }
+};
 // What to pack for this order — the same "qty × name" list as an event's packing list,
 // reusing the same printable card. Uses the currently staged line items, not just what's
 // saved, same reasoning as the event version.
@@ -4657,7 +4709,7 @@ const HELP_SECTIONS = [
   { title: 'Calculator', body: 'Price an item from its materials, labor, and overhead, plus a markup/margin/multiplier. "Resale" items (bought ready-made) skip straight to a cost and sale price instead. Save an item here before it can be sold. The Pricing card\'s "Buy X get Y free" option sets up a promo for the item — of itself (e.g. buy 2 get 1 free) or of a different item (e.g. a free cookie with a coffee). It\'s never added automatically — once enough of the trigger item is in the Sell page ticket, adding the reward item yourself (same as adding anything else) prices that one at $0.' },
   { title: 'Materials', body: 'Your material library — enter a price once and every item using it recalculates when the price changes. Keep stock here up to date for low-stock warnings.' },
   { title: 'Items', body: 'Every saved item, its current cost/price, and stock. Tag items with categories for charity rules and event item-scoping, and mark one "not for shows" to keep it off the Sell page at any event. An item can also have variants — your own dimensions (e.g. Color, Size) combined into every combination, each with its own stock and an optional price override — set up in the Calculator tab\'s Variants card; a variant-bearing item is sold, tagged, ordered, and consigned by the specific combination, not the item as a whole. An item can also be credited to a creator (Settings → Sales tracking → Creators) — e.g. a shared booth where everyone brings their own handmade items — so Reports → By creator can total up the material cost owed back to them from whatever of theirs sold. Price tags (an item\'s "Labels" button, or printed in bulk from the Sell/Events pages) can include a barcode, or a QR code a customer can scan with their phone to see the name and price — pick which from the tag-printing options, or print with neither — and optionally your logo (set one up in Settings → Branding first). Mark an item "Inactive" (in its editor, or in bulk below) once you\'ve stopped making/carrying it — it\'s hidden from the Sell page, Custom Orders, and Consignment everywhere, but stays in your catalog and past sales, and the Items tab\'s own "Show inactive" checkbox can still find it to reactivate. Checkboxes in the Items tab select items for a bulk action — assign a creator, change price by a percent, add/remove a category, mark inactive/active, or delete — applied to all of them at once.' },
-  { title: 'Custom Orders', body: 'Made-to-order or custom pieces tracked from request to pickup (or shipment), separate from the regular catalog and event inventory. Its "Check out this order" button loads the order onto the Sell page ticket to ring up the actual sale. An order marked "Picked up"/"Shipped" — the last step either status track ends at — is tucked out of the main list automatically, so finished orders don\'t pile up alongside the ones still in progress; check "Show completed," or filter by that status, to review them again.' },
+  { title: 'Custom Orders', body: 'Made-to-order or custom pieces tracked from request to pickup (or shipment), separate from the regular catalog and event inventory. Its "Check out this order" button loads the order onto the Sell page ticket to ring up the actual sale. An order marked "Picked up"/"Shipped" — the last step either status track ends at — is tucked out of the main list automatically, so finished orders don\'t pile up alongside the ones still in progress; check "Show completed," or filter by that status, to review them again. If it makes more sense to put the finished pieces in a partner\'s shop instead — the customer backed out, say — "→ Consignment" sends every line in the order to a consignment partner\'s shelf in one go (same stock/cost handling as sending inventory there normally) and marks the order "Picked up" with a note recording where it went.' },
   { title: 'Consignment', body: 'Inventory placed with a shop or gallery, picked from your regular item catalog — sending it to a partner comes out of that item’s stock right away, same as a sale (admin/manager only). Its price is imported from the item automatically but can be changed per send. "Sent" and "Sold" are editable right in each partner’s table — update them directly for a rotation or a batch of sales, no per-item screen needed. Each partner, and a running total across all of them at the top of the tab, shows how much you’re owed so far (sold × price, after commission) and the cost/retail value of what’s still on their shelf. Removing an entry adds whatever’s still unsold back to your stock. May not be included on every plan.' },
   { title: 'Sell', body: 'Ring up sales, tag them to an open event, and optionally email a receipt — add a customer’s email at checkout and they’ll also get a one-click link to opt into hearing about future fairs, added to your mailing list. Works offline too: a sale made with no connection queues up and syncs once you’re back online.' },
   { title: 'Events', body: 'Set up an event (space cost — $0 is fine, dates, tax rates, item scope, a price adjustment) to track break-even live. Add expenses beyond the space cost, and charity-giving rules, from the event’s own edit panel — the gear icon, available whether the event is upcoming, live, or already in its past-events history, so an expense can be added before, during, or after. Draft events can be cloned for a recurring market.' },
@@ -4679,6 +4731,7 @@ $('imageLightbox').addEventListener('click', e => { if (e.target === $('imageLig
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('imageLightbox').hidden) closeImageLightbox(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('itemTagModal').hidden) closeItemTagModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('variantPickModal').hidden) closeVariantPickModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('orderToConsignModal').hidden) closeOrderToConsignModal(); });
 
 // ---------- Boot ----------
 (async function boot() {

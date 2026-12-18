@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.19.0',
+    date: '2026-12-18',
+    notes: [
+      'Custom Orders: a new "→ Consignment" button on any order with items sends the whole thing to a consignment partner\'s shelf in one go — handy when it makes more sense to put the finished pieces in a partner\'s shop than hand them straight to the original customer. Stock and cost/price snapshots work exactly like sending inventory there normally; the order itself is marked "Picked up" with a note recording where it went, not deleted.',
+    ],
+  },
+  {
     version: '2.18.0',
     date: '2026-12-18',
     notes: [
