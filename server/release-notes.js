@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.19.1',
+    date: '2026-12-18',
+    notes: [
+      'Printed Reports documents now show a page number ("Page 2 of 9") and repeat the "Powered by Craftium" credit on every page, instead of just once at the very end — handy for a multi-page report once it\'s off the printer and the pages aren\'t in order anymore. Other printed documents (packing lists, purchase orders, price tags) are unchanged.',
+    ],
+  },
+  {
     version: '2.19.0',
     date: '2026-12-18',
     notes: [

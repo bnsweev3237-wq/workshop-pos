@@ -607,7 +607,9 @@ offline on a standalone install. Every section recomputes from whatever Reports 
 loaded for the current date range/test mode, so what prints always matches what's on screen
 at that moment; the three bar charts (revenue by day, event trend, tax by day) are carried
 over as-is from the live tab rather than redrawn, since they're already just plain, non-
-interactive markup.
+interactive markup. Every printed page gets a "Page X of Y" number and a repeating "Powered
+by Craftium" credit in its footer — not just once at the end — so the pages stay identifiable
+once they're off the printer.
 
 **Export accounting CSV**, next to the print buttons, downloads the currently-filtered date
 range's sales and returns as a ledger-style CSV — one row per transaction (date, type, event,
