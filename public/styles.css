@@ -302,6 +302,11 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 .tline .taxmini input.overridden { border-color: var(--accent); color: var(--accent); }
 .tline .discBtn { font-size: 11px; font-weight: 600; }
 .tline .discBtn.on { color: var(--accent); }
+/* Shown only when a category/event discount_rules row automatically applies to this ticket
+   line — explains why its price dropped, since (unlike the manual per-line discount) the
+   cashier never chose this one themselves. Forced onto its own full-width wrapped line, same
+   trick as .tline .nm above (flex-wrap container, no fixed basis otherwise). */
+.tline-auto-disc { flex: 1 1 100%; font-size: 11px; color: var(--accent); }
 .tline-discount { display: flex; align-items: center; gap: 8px; padding: 0 0 9px; margin-top: -9px; border-bottom: 1px dashed var(--line); }
 .tline-discount .discType { padding: 5px 6px; font-size: 12px; }
 .tline-discount .discValue { width: 70px; padding: 5px 6px; font-size: 12px; }
@@ -369,6 +374,14 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 .ev-charity-row .ev-charity-name { font-weight: 500; }
 .ev-charity-row .ev-charity-pct { color: var(--warn); font-weight: 600; font-variant-numeric: tabular-nums; }
 .ev-charity-row .icon-btn { font-size: 15px; padding: 2px 6px; }
+/* Discount rule rows (event-scoped, in the event edit panel, and standalone, in Settings) —
+   same look as the charity rows above, just with the accent color instead of warn since this
+   one actually changes what's charged rather than being a pledge. */
+.discount-rule-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+.discount-rule-row:last-child { border-bottom: none; }
+.discount-rule-row .discount-rule-name { font-weight: 500; }
+.discount-rule-row .discount-rule-value { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.discount-rule-row .icon-btn { font-size: 15px; padding: 2px 6px; }
 
 .app-footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--line); }
 
@@ -464,6 +477,13 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
      break-inside: avoid above is meant for — override it so each .rpt-print-section inside is
      free to break across pages on its own (page-break-before: always, further down). */
   #reportPrintCard { break-inside: auto; border: none; }
+  /* Chromium doesn't fragment CSS Grid cleanly when printing — instead of moving a stat-grid
+     that doesn't fit to the next page as a unit, it can let a tile's label land on one page and
+     its value on the next, overlapping whatever comes right after (confirmed: without this, the
+     grid for "By card processor" split mid-tile and drew over the page-number/credit footer
+     below it). Forcing the whole grid not to break avoids that at the cost of a little blank
+     space at the bottom of a page when one doesn't fit — the right trade for print. */
+  .stat-grid { break-inside: avoid; }
 }
 /* Logo + business name printed at the top of a document, when branding is set (Settings →
    Branding) — otherwise the card just starts at its own title, no empty bar. */
@@ -505,6 +525,27 @@ body.printing-report > :not(#reportPrintCard) {
 @media print {
   .print-credit { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
   .print-credit img { width: 14px; height: 14px; border-radius: 3px; }
+}
+/* Reports can run to many pages (one per section, plus natural overflow within a section) —
+   repeat the credit and add a page number on every physical page instead of once at the very
+   end, so a reader holding page 4 of 9 still knows whose report it is. Scoped to the report
+   document alone via a named page (assigned below), so packing lists/purchase orders/price
+   tags — which stay short and only need one credit line — are unaffected. The page's bottom
+   margin is widened to reserve room for the fixed credit without it overlapping body content;
+   the @bottom-right margin box holds the counter since generated content there can't host a
+   properly-sized image (confirmed by hand — an image placed via `content: url()` in a margin
+   box ignores width/height and renders at native size), while the real <img>+<span> markup of
+   .print-credit, repositioned to `position: fixed`, is free of that limit and sizes normally. */
+@page reportPage {
+  margin: 0.75in 0.75in 0.9in;
+  @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 11px; color: #444; }
+}
+#reportPrintCard { page: reportPage; }
+@media print {
+  body.printing-report .print-credit {
+    position: fixed; left: 0.75in; bottom: 0.15in;
+    margin-top: 0; padding-top: 0; border-top: none; justify-content: flex-start;
+  }
 }
 
 /* Plain-paper mode (the original design): a free-flowing, unbounded grid of cut-it-yourself

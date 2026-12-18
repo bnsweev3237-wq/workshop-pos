@@ -507,6 +507,24 @@
           <span>Apply to all sales at this event <small style="color:var(--muted);font-weight:400">(ignores the category above)</small></span>
         </label>
       </div>
+      <div id="evDiscountSection" hidden style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
+        <label style="margin-bottom:6px">Automatic discounts for this event</label>
+        <div class="hint" style="margin-top:-2px;margin-bottom:10px">Taken off automatically at checkout, no cashier action needed — either for a specific item category, or every item at this event. Separate from (and stacks with) a Settings → Discounts standalone rule and a ticket line's own manual discount. Add as many rules as you need.</div>
+        <div id="evDiscountList"></div>
+        <div class="row r4" style="margin-top:8px">
+          <div><label for="evDiscountCategory">Category</label><input id="evDiscountCategory" list="categoryList" placeholder="e.g. Jewelry"></div>
+          <div>
+            <label for="evDiscountType">Discount</label>
+            <select id="evDiscountType"><option value="pct">% off</option><option value="amt">$ off</option></select>
+          </div>
+          <div><label for="evDiscountValue">Amount</label><input id="evDiscountValue" type="number" min="0" step="0.01"></div>
+          <div style="display:flex;align-items:flex-end"><button class="btn sm" id="evDiscountAdd" style="width:100%">+ Add rule</button></div>
+        </div>
+        <label class="chk-field" style="margin-top:10px">
+          <input type="checkbox" id="evDiscountAllItems">
+          <span>Apply to every item at this event <small style="color:var(--muted);font-weight:400">(ignores the category above)</small></span>
+        </label>
+      </div>
       <div id="evExpensesSection" hidden style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
         <label style="margin-bottom:6px">Expenses</label>
         <div class="hint" style="margin-top:-2px;margin-bottom:10px">Beyond the space cost above — travel, table rental, supplies. Added into "true profit" in Reports, alongside booth cost and any card processing fees.</div>
@@ -962,6 +980,26 @@
         <div><label for="newSourceName">Add a source</label><input id="newSourceName" placeholder="e.g. Michaels"></div>
         <div style="display:flex;align-items:flex-end"><button class="btn sm" id="newSourceAdd" style="width:100%">+ Add</button></div>
       </div>
+    </div>
+
+    <div class="card">
+      <h2>Discounts</h2>
+      <div class="help">Standalone automatic discounts — taken off at checkout with no cashier action, on every sale, any time, for a specific item category or everything in the catalog. For a discount that only runs during one event (a weekend fair sale), set that up on the event itself instead (Events → edit an event → "Automatic discounts for this event"); an event's own rule and a standalone one here both apply if they'd match the same item, the event's taking priority.</div>
+      <div id="discountRuleList"></div>
+      <div class="empty" id="discountRulesEmpty" hidden>No standalone discounts yet.</div>
+      <div class="row r4" style="margin-top:12px;max-width:620px">
+        <div><label for="newDiscountCategory">Category</label><input id="newDiscountCategory" list="categoryList" placeholder="e.g. Clearance"></div>
+        <div>
+          <label for="newDiscountType">Discount</label>
+          <select id="newDiscountType"><option value="pct">% off</option><option value="amt">$ off</option></select>
+        </div>
+        <div><label for="newDiscountValue">Amount</label><input id="newDiscountValue" type="number" min="0" step="0.01"></div>
+        <div style="display:flex;align-items:flex-end"><button class="btn sm" id="newDiscountAdd" style="width:100%">+ Add</button></div>
+      </div>
+      <label class="chk-field" style="margin-top:10px">
+        <input type="checkbox" id="newDiscountAllItems">
+        <span>Apply to every item, store-wide <small style="color:var(--muted);font-weight:400">(ignores the category above)</small></span>
+      </label>
     </div>
 
     <div class="card">

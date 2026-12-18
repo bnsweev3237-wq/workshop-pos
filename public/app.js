@@ -3,6 +3,9 @@ const money = n => { n = isFinite(n) ? n : 0; return (n < 0 ? '-$' : '$') + Math
 const num = v => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const cid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random());
+// Shared label for a discount_rules row (event-scoped or standalone) — the event edit panel,
+// the Settings standalone list, and the Sell page ticket preview all show rules the same way.
+const discountRuleLabel = (r) => r.discountType === 'amt' ? `${money(r.discountValue)} off` : `${r.discountValue}% off`;
 
 // Shared by the Items and Materials tabs' sort dropdowns. Remembered per browser (not synced
 // server-side) since it's a personal viewing preference, not shop data.
@@ -273,6 +276,9 @@ async function afterLogin() {
   // former populates (it starts out as '' at boot, before either has run).
   await Promise.all([loadPosItems(), loadSales(), loadEvents(), loadSettings()]);
   await loadCardProcessors();
+  // Needed before the Sell page ticket can preview an automatic discount on an added line — see
+  // ticketAutoDiscount() — so this one does block the rest of boot, same as cardProcessors above.
+  await loadStandaloneDiscountRules();
   loadCreators().catch(() => {}); // the item editor's "Creator" dropdown — not load-bearing for anything above, so it doesn't need to block the rest of boot
   trySyncQueuedSales(); // picks up anything still queued from a prior offline session, if we're online now
   if (!pollTimer) {
@@ -293,7 +299,7 @@ function showTab(t) {
   if (t === 'orders') loadCustomOrders();
   if (t === 'consignment') loadConsignment();
   if (t === 'reports') renderReports();
-  if (t === 'settings') { loadUsers(); loadSettings(); loadSources(); loadCreators(); loadTaxPresets(); loadCardProcessors(); loadServerBackups(); loadUpdateStatus(); loadDiskUsage(); loadDuplicates(); loadMailSettings(); loadLicenseStatus(); loadBillingStatus(); fillBrandingForm(); }
+  if (t === 'settings') { loadUsers(); loadSettings(); loadSources(); loadCreators(); loadTaxPresets(); loadCardProcessors(); loadStandaloneDiscountRules(); loadServerBackups(); loadUpdateStatus(); loadDiskUsage(); loadDuplicates(); loadMailSettings(); loadLicenseStatus(); loadBillingStatus(); fillBrandingForm(); }
 }
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
@@ -1731,12 +1737,59 @@ function applyDiscount(l, rawAmt) {
   if (l.discountType === 'pct') return rawAmt * Math.min(100, Math.max(0, num(l.discountValue))) / 100;
   return Math.min(rawAmt, Math.max(0, num(l.discountValue)));
 }
+// Mirrors applyDiscount's shape, but for an automatically-matched discount_rules row (see
+// ticketDiscountRule below) instead of a line's own manual discountType/discountValue.
+function applyAutoDiscount(rawAmt, rule) {
+  if (!rule || rawAmt <= 0) return 0;
+  const value = num(rule.discountValue);
+  if (!value) return 0;
+  if (rule.discountType === 'pct') return rawAmt * Math.min(100, Math.max(0, value)) / 100;
+  return Math.min(rawAmt, Math.max(0, value));
+}
+// Which discount_rules row (if any) automatically applies to a given set of item categories —
+// mirrors findDiscountRule in server/routes/sales.js: this event's own category rule beats its
+// all-items catch-all, which beats the standalone category rule, which beats the standalone
+// catch-all. Only a preview for the Sell page ticket; the server re-resolves this itself (from
+// the item's actual categories and whatever rules are configured at the moment of checkout) and
+// is what's actually charged — see that file's own comment for why.
+function ticketAutoDiscountRule(categories) {
+  const eventCatMap = new Map(); let eventAll = null;
+  for (const r of openEventDiscountRules) { if (r.allItems) eventAll = r; else eventCatMap.set(r.category, r); }
+  for (const c of categories) if (eventCatMap.has(c)) return eventCatMap.get(c);
+  if (eventAll) return eventAll;
+  const standaloneCatMap = new Map(); let standaloneAll = null;
+  for (const r of standaloneDiscountRules) { if (r.allItems) standaloneAll = r; else standaloneCatMap.set(r.category, r); }
+  for (const c of categories) if (standaloneCatMap.has(c)) return standaloneCatMap.get(c);
+  if (standaloneAll) return standaloneAll;
+  return null;
+}
+function ticketDiscountRule(l) {
+  const item = l.itemId ? itemById(l.itemId) : null;
+  return ticketAutoDiscountRule(item ? (item.categories || []) : []);
+}
+// autoDiscAmt comes off first, then the line's own manual discount (if any) takes a further cut
+// off what's left — the two stack, same as server/routes/sales.js's own lineTaxSplit. A ticket
+// line still being built has no autoDiscountAmt of its own yet, so it's resolved live here, a
+// preview of whatever the server would do at checkout; a line from an already-completed sale or
+// return DOES carry one (the server always sets it, even to 0) — that stored figure is used
+// as-is rather than re-matching against whatever discount rules exist now, which could have
+// changed or been deleted since the sale happened (same reasoning as the server's own return
+// handler reusing its stored value instead of re-deriving it).
 function lineTaxSplit(l, included) {
   const rawAmt = num(l.price) * num(l.qty);
-  const discAmt = applyDiscount(l, rawAmt);
-  const amt = rawAmt - discAmt, rate = num(l.taxRate) / 100;
-  if (included && rate > 0) { const sub = amt / (1 + rate); return { amt, sub, tax: amt - sub, rawAmt, discAmt }; }
-  return { amt, sub: amt, tax: amt * rate, rawAmt, discAmt };
+  let autoDiscAmt, autoRule;
+  if (l.autoDiscountAmt != null) {
+    autoDiscAmt = num(l.autoDiscountAmt);
+    autoRule = l.autoDiscountRule != null ? { category: l.autoDiscountRule, allItems: l.autoDiscountRule === '', discountType: l.autoDiscountType, discountValue: l.autoDiscountValue } : null;
+  } else {
+    autoRule = ticketDiscountRule(l);
+    autoDiscAmt = autoRule ? applyAutoDiscount(rawAmt, autoRule) : 0;
+  }
+  const afterAuto = Math.max(0, rawAmt - autoDiscAmt);
+  const discAmt = applyDiscount(l, afterAuto);
+  const amt = afterAuto - discAmt, rate = num(l.taxRate) / 100;
+  if (included && rate > 0) { const sub = amt / (1 + rate); return { amt, sub, tax: amt - sub, rawAmt, discAmt, autoDiscAmt, autoRule }; }
+  return { amt, sub: amt, tax: amt * rate, rawAmt, discAmt, autoDiscAmt, autoRule };
 }
 // A variant's display label is never stored — always derived from its values, same convention
 // as server/lib/variants.js's variantLabel().
@@ -1853,7 +1906,7 @@ function renderTicket() {
   const box = $('ticketLines'); box.innerHTML = '';
   const canDiscount = !isRestrictedCashier();
   for (const l of ticket) {
-    const { rawAmt, discAmt, amt } = lineTaxSplit(l, false);
+    const { rawAmt, discAmt, amt, autoDiscAmt, autoRule } = lineTaxSplit(l, false);
     const row = document.createElement('div'); row.className = 'tline';
     row.innerHTML = `<div class="nm"></div><div class="qstep"><button class="minus">−</button><span></span><button class="plus">+</button></div>
       <div class="taxmini"><input type="number" min="0" step="0.1" inputmode="decimal" class="lineTax" title="Tax rate for this item"><span>%</span></div>
@@ -1862,7 +1915,14 @@ function renderTicket() {
       <button class="icon-btn del" title="Remove">×</button>`;
     row.querySelector('.nm').textContent = l.name;
     row.querySelector('.qstep span').textContent = l.qty;
-    row.querySelector('.amt').innerHTML = discAmt > 0 ? `<span class="old">${money(rawAmt)}</span> ${money(amt)}` : money(rawAmt);
+    row.querySelector('.amt').innerHTML = (discAmt > 0 || autoDiscAmt > 0) ? `<span class="old">${money(rawAmt)}</span> ${money(amt)}` : money(rawAmt);
+    // Automatic — the cashier never picked this, so it's labeled with why, unlike the manual
+    // discount below which they chose themselves and don't need explained back to them.
+    if (autoDiscAmt > 0) {
+      const auto = document.createElement('div'); auto.className = 'tline-auto-disc';
+      auto.textContent = `${autoRule.allItems ? 'Automatic' : autoRule.category} discount — ${discountRuleLabel(autoRule)}`;
+      row.appendChild(auto);
+    }
     const taxInput = row.querySelector('.lineTax');
     taxInput.value = l.taxRate; taxInput.classList.toggle('overridden', !!l.taxOverridden);
     if (isRestrictedCashier()) { taxInput.disabled = true; taxInput.title = 'Tax rate (set by the event)'; }
@@ -1909,8 +1969,8 @@ function renderTicket() {
   recalcTicketTotals();
 }
 function updateLineAmt(row, l) {
-  const { rawAmt, discAmt, amt } = lineTaxSplit(l, false);
-  row.querySelector('.amt').innerHTML = discAmt > 0 ? `<span class="old">${money(rawAmt)}</span> ${money(amt)}` : money(rawAmt);
+  const { rawAmt, discAmt, amt, autoDiscAmt } = lineTaxSplit(l, false);
+  row.querySelector('.amt').innerHTML = (discAmt > 0 || autoDiscAmt > 0) ? `<span class="old">${money(rawAmt)}</span> ${money(amt)}` : money(rawAmt);
 }
 function setTender(t) {
   tender = t;
@@ -2012,11 +2072,12 @@ function buildSaleReceipt(sale) {
   const body = document.createElement('div'); body.className = 'receipt-body'; body.hidden = true;
   const included = !!sale.taxIncluded;
   const lineHtml = sale.lines.map(l => {
-    const { rawAmt, discAmt, amt, tax: lineTax } = lineTaxSplit(l, included); const lt = num(l.taxRate);
+    const { rawAmt, discAmt, amt, autoDiscAmt, autoRule, tax: lineTax } = lineTaxSplit(l, included); const lt = num(l.taxRate);
     const item = `<div class="rline item"><span>${num(l.qty)} × ${esc(l.name)}</span><span>${money(rawAmt)}</span></div>`;
+    const autoDiscLine = autoDiscAmt > 0 ? `<div class="rline sub"><span>${autoRule && !autoRule.allItems ? esc(autoRule.category) + ' ' : ''}sale${autoRule ? ` (${discountRuleLabel(autoRule)})` : ''}</span><span>−${money(autoDiscAmt)}</span></div>` : '';
     const discLine = discAmt > 0 ? `<div class="rline sub"><span>discount${l.discountType === 'pct' ? ` (${num(l.discountValue)}%)` : ''}</span><span>−${money(discAmt)}</span></div>` : '';
     const taxLine = lt > 0 ? `<div class="rline sub"><span>tax ${lt}%${included ? ' (included)' : ''}</span><span>${money(lineTax)}</span></div>` : '';
-    return item + discLine + taxLine;
+    return item + autoDiscLine + discLine + taxLine;
   }).join('');
   body.innerHTML = `${lineHtml}
     <div class="rline subtot"><span>Subtotal</span><span>${money(sale.subtotal)}</span></div>
@@ -2080,8 +2141,14 @@ async function buildReturnForm(sale) {
       const qty = num(qtyInputs[i].value);
       const rawAmt = num(r.line.price) * num(r.line.qty);
       const discAmt = applyDiscount(r.line, rawAmt);
-      const perUnit = num(r.line.qty) > 0 ? (rawAmt - discAmt) / num(r.line.qty) : 0;
-      const { sub, tax } = lineTaxSplit({ price: perUnit, qty, taxRate: r.line.taxRate }, !!sale.taxIncluded);
+      // The original sale's auto-discount (if any) was already resolved once, at checkout, and
+      // stored as a flat dollar amount — re-matching against whatever rules exist now would be
+      // wrong (a rule can change or be deleted after the sale). Straight division prorates it
+      // evenly, same as discAmt above; autoDiscountAmt: 0 on the synthetic line below tells
+      // lineTaxSplit it's already accounted for here, not something to re-resolve live.
+      const autoDiscAmt = num(r.line.autoDiscountAmt);
+      const perUnit = num(r.line.qty) > 0 ? (rawAmt - discAmt - autoDiscAmt) / num(r.line.qty) : 0;
+      const { sub, tax } = lineTaxSplit({ price: perUnit, qty, taxRate: r.line.taxRate, autoDiscountAmt: 0 }, !!sale.taxIncluded);
       total += sub + tax;
     });
     wrap.querySelector('.returnTotal').textContent = `Refund total: ${money(total)}`;
@@ -2158,6 +2225,18 @@ function eventWindow(ev) {
 }
 const eventSales = ev => [...queuedSales, ...sales].filter(s => s.eventId === ev.id);
 const eventProfit = ev => eventSales(ev).reduce((sum, s) => sum + num(s.profit || 0), 0); // public sales have no profit; see Reports for real totals
+// The currently open event's OWN discount rules (for the Sell page ticket preview —
+// standaloneDiscountRules, loaded once at boot, covers the always-active ones). Re-fetched only
+// when the open event itself changes, not on every poll tick, since it rarely does.
+let openEventDiscountRules = [];
+let openEventDiscountRulesEventId = null;
+async function syncOpenEventDiscountRules() {
+  const ev = openEvent();
+  const id = ev ? ev.id : null;
+  if (id === openEventDiscountRulesEventId) return;
+  openEventDiscountRulesEventId = id;
+  openEventDiscountRules = id ? await api('GET', `/api/discount-rules?eventId=${encodeURIComponent(id)}`).catch(() => []) : [];
+}
 async function loadEvents() {
   try {
     events = await api('GET', '/api/events');
@@ -2169,6 +2248,7 @@ async function loadEvents() {
     const cached = await Offline.getSnapshot('events');
     if (cached) events = cached;
   }
+  await syncOpenEventDiscountRules().catch(() => {});
   renderEventWidget(); renderEventHistory(); renderEventUpcoming();
 }
 function renderEventWidget() {
@@ -2296,6 +2376,7 @@ document.querySelectorAll('#evWhenSeg button').forEach(b => b.onclick = () => { 
 // event management). Both need an eventId to attach to, so — like charity rules already did —
 // neither section is usable until the event has been saved at least once.
 let evCharityRules = [];
+let evDiscountRules = [];
 let evExpenses = [];
 let evItemScope = 'all';
 let evSelectedItems = new Map(); // itemId -> qtyBrought (number or null = no limit set)
@@ -2306,31 +2387,37 @@ async function loadEventFormExtras(ev) {
   // brand-new event too, before it's ever been saved.
   loadTaxPresets().catch(() => {});
   $('evCharitySection').hidden = !ev;
+  $('evDiscountSection').hidden = !ev;
   $('evExpensesSection').hidden = !ev;
   $('evItemsSection').hidden = !ev;
   $('evCharityAllSales').checked = false; $('evCharityCategory').disabled = false;
+  $('evDiscountAllItems').checked = false; $('evDiscountCategory').disabled = false;
   evItemScope = ev?.itemScope || 'all';
   evSelectedItems = new Map((ev?.selectedItems || []).map(s => [s.itemId, s.qtyBrought]));
   evItemSearch = ''; $('evItemSearch').value = '';
   evTagQty = new Map(); evTagSearch = ''; $('evTagSearch').value = '';
   if (!ev) {
     evCharityRules = []; $('evCharityList').innerHTML = '';
+    evDiscountRules = []; $('evDiscountList').innerHTML = '';
     evExpenses = []; $('evExpensesList').innerHTML = '';
     evPickerItems = []; renderEvItemScope(); renderEvTagList();
     return;
   }
-  const [rules, expenses, fullItems] = await Promise.all([
+  const [rules, discountRules, expenses, fullItems] = await Promise.all([
     api('GET', `/api/charity-rules?eventId=${encodeURIComponent(ev.id)}`),
+    api('GET', `/api/discount-rules?eventId=${encodeURIComponent(ev.id)}`),
     api('GET', `/api/event-expenses?eventId=${encodeURIComponent(ev.id)}`),
     api('GET', `/api/items/full?test=${ev.test ? 1 : 0}`),
   ]);
   evCharityRules = rules;
+  evDiscountRules = discountRules;
   evExpenses = expenses;
   renderEvExpensesList();
   const cats = [...new Set(fullItems.flatMap(it => it.categories || []))].sort();
   $('categoryList').innerHTML = cats.map(c => `<option value="${esc(c)}">`).join('');
   $('evItemCatSelect').innerHTML = '<option value="">Choose a category…</option>' + cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
   renderEvCharityList();
+  renderEvDiscountList();
   // Excludes "custom — not for shows" and inactive items — both are always left off the Sell
   // page (inactive: everywhere, not just at events) regardless of what's picked here, so
   // listing them (as if picking them did something) would just be misleading.
@@ -2424,6 +2511,63 @@ $('evCharityAdd').onclick = async () => {
     $('evCharityCategory').value = ''; $('evCharityPct').value = ''; $('evCharityAllSales').checked = false; $('evCharityCategory').disabled = false;
     renderEvCharityList();
     toast('Charity rule added');
+  } catch (e) { toast(e.message || 'Could not add rule'); }
+};
+// The Sell page's ticket preview (openEventDiscountRules) is only re-fetched when the open
+// event itself changes (see syncOpenEventDiscountRules) — it has no way to know a rule was
+// just added/removed for that same event from this panel, so it's forced to refetch here,
+// whenever the event being edited happens to be the one that's actually open right now.
+async function refreshTicketDiscountPreviewIfEditingOpenEvent() {
+  if (openEvent()?.id !== editingEventId) return;
+  openEventDiscountRulesEventId = null;
+  await syncOpenEventDiscountRules().catch(() => {});
+  renderTicket();
+}
+function renderEvDiscountList() {
+  const box = $('evDiscountList');
+  if (!evDiscountRules.length) { box.innerHTML = '<div class="hint">No discount rules yet for this event.</div>'; return; }
+  box.innerHTML = '';
+  const sorted = [...evDiscountRules].sort((a, b) => a.category.localeCompare(b.category));
+  for (const r of sorted) {
+    const row = document.createElement('div'); row.className = 'discount-rule-row';
+    row.innerHTML = `<span class="discount-rule-name"></span><span class="discount-rule-value"></span><button class="icon-btn del" title="Remove rule">×</button>`;
+    row.querySelector('.discount-rule-name').textContent = r.allItems ? 'All items' : r.category;
+    row.querySelector('.discount-rule-value').textContent = discountRuleLabel(r);
+    row.querySelector('.del').onclick = async () => {
+      try {
+        await api('DELETE', `/api/discount-rules/${r.id}`);
+        evDiscountRules = evDiscountRules.filter(x => x !== r);
+        renderEvDiscountList();
+        toast('Rule removed');
+        await refreshTicketDiscountPreviewIfEditingOpenEvent();
+      } catch (e) { toast(e.message || 'Could not remove rule'); }
+    };
+    box.appendChild(row);
+  }
+}
+$('evDiscountAllItems').onchange = () => {
+  $('evDiscountCategory').disabled = $('evDiscountAllItems').checked;
+  if ($('evDiscountAllItems').checked) $('evDiscountCategory').value = '';
+};
+$('evDiscountAdd').onclick = async () => {
+  // Unlike evCharityAdd (which resolves the target event via openEvent(), the currently LIVE
+  // event — a latent bug there, since the charity section itself is shown for any event being
+  // edited, not just the open one), this uses editingEventId, the event this panel is actually
+  // showing, open or not.
+  if (!editingEventId) return;
+  const allItems = $('evDiscountAllItems').checked;
+  const category = $('evDiscountCategory').value.trim();
+  const discountType = $('evDiscountType').value;
+  const discountValue = $('evDiscountValue').value;
+  if ((!allItems && !category) || discountValue === '' || num(discountValue) <= 0) { toast('Pick a category (or check “all items”) and a discount greater than 0'); return; }
+  try {
+    const saved = await api('POST', '/api/discount-rules', { eventId: editingEventId, category, allItems, discountType, discountValue: num(discountValue) });
+    evDiscountRules = evDiscountRules.filter(r => r.category !== saved.category);
+    evDiscountRules.push(saved);
+    $('evDiscountCategory').value = ''; $('evDiscountValue').value = ''; $('evDiscountAllItems').checked = false; $('evDiscountCategory').disabled = false;
+    renderEvDiscountList();
+    toast('Discount rule added');
+    await refreshTicketDiscountPreviewIfEditingOpenEvent();
   } catch (e) { toast(e.message || 'Could not add rule'); }
 };
 
@@ -4273,6 +4417,49 @@ $('newSourceAdd').onclick = async () => {
   } catch (e) { toast(e.message || 'Could not add source'); }
 };
 
+// ---------- Settings: standalone discount rules (no event — always active; see the event
+// edit panel's own "Automatic discounts for this event" section for the event-scoped kind) ----------
+let standaloneDiscountRules = [];
+async function loadStandaloneDiscountRules() {
+  standaloneDiscountRules = await api('GET', '/api/discount-rules');
+  renderDiscountRuleList();
+  renderTicket(); // the Sell page ticket preview reads standaloneDiscountRules directly — refresh it too
+}
+function renderDiscountRuleList() {
+  const box = $('discountRuleList'); if (!box) return;
+  box.innerHTML = '';
+  const sorted = [...standaloneDiscountRules].sort((a, b) => a.category.localeCompare(b.category));
+  for (const r of sorted) {
+    const row = document.createElement('div'); row.className = 'discount-rule-row';
+    row.innerHTML = `<span class="discount-rule-name"></span><span class="discount-rule-value"></span><button class="icon-btn del" title="Remove rule">×</button>`;
+    row.querySelector('.discount-rule-name').textContent = r.allItems ? 'All items (store-wide)' : r.category;
+    row.querySelector('.discount-rule-value').textContent = discountRuleLabel(r);
+    row.querySelector('.del').onclick = async () => {
+      try { await api('DELETE', '/api/discount-rules/' + r.id); toast('Discount removed'); await loadStandaloneDiscountRules(); }
+      catch (e) { toast(e.message || 'Could not remove discount'); }
+    };
+    box.appendChild(row);
+  }
+  $('discountRulesEmpty').hidden = standaloneDiscountRules.length > 0;
+}
+$('newDiscountAllItems').onchange = () => {
+  $('newDiscountCategory').disabled = $('newDiscountAllItems').checked;
+  if ($('newDiscountAllItems').checked) $('newDiscountCategory').value = '';
+};
+$('newDiscountAdd').onclick = async () => {
+  const allItems = $('newDiscountAllItems').checked;
+  const category = $('newDiscountCategory').value.trim();
+  const discountType = $('newDiscountType').value;
+  const discountValue = $('newDiscountValue').value;
+  if ((!allItems && !category) || discountValue === '' || num(discountValue) <= 0) { toast('Pick a category (or check “all items”) and a discount greater than 0'); return; }
+  try {
+    await api('POST', '/api/discount-rules', { category, allItems, discountType, discountValue: num(discountValue) });
+    $('newDiscountCategory').value = ''; $('newDiscountValue').value = ''; $('newDiscountAllItems').checked = false; $('newDiscountCategory').disabled = false;
+    toast('Discount added');
+    await loadStandaloneDiscountRules();
+  } catch (e) { toast(e.message || 'Could not add discount'); }
+};
+
 // ---------- Settings: creators (who an item is credited to) ----------
 let creators = [];
 async function loadCreators() { creators = await api('GET', '/api/creators'); renderCreatorRows(); renderItemCreatorSelect(); }
@@ -4712,9 +4899,9 @@ const HELP_SECTIONS = [
   { title: 'Custom Orders', body: 'Made-to-order or custom pieces tracked from request to pickup (or shipment), separate from the regular catalog and event inventory. Its "Check out this order" button loads the order onto the Sell page ticket to ring up the actual sale. An order marked "Picked up"/"Shipped" — the last step either status track ends at — is tucked out of the main list automatically, so finished orders don\'t pile up alongside the ones still in progress; check "Show completed," or filter by that status, to review them again. If it makes more sense to put the finished pieces in a partner\'s shop instead — the customer backed out, say — "→ Consignment" sends every line in the order to a consignment partner\'s shelf in one go (same stock/cost handling as sending inventory there normally) and marks the order "Picked up" with a note recording where it went.' },
   { title: 'Consignment', body: 'Inventory placed with a shop or gallery, picked from your regular item catalog — sending it to a partner comes out of that item’s stock right away, same as a sale (admin/manager only). Its price is imported from the item automatically but can be changed per send. "Sent" and "Sold" are editable right in each partner’s table — update them directly for a rotation or a batch of sales, no per-item screen needed. Each partner, and a running total across all of them at the top of the tab, shows how much you’re owed so far (sold × price, after commission) and the cost/retail value of what’s still on their shelf. Removing an entry adds whatever’s still unsold back to your stock. May not be included on every plan.' },
   { title: 'Sell', body: 'Ring up sales, tag them to an open event, and optionally email a receipt — add a customer’s email at checkout and they’ll also get a one-click link to opt into hearing about future fairs, added to your mailing list. Works offline too: a sale made with no connection queues up and syncs once you’re back online.' },
-  { title: 'Events', body: 'Set up an event (space cost — $0 is fine, dates, tax rates, item scope, a price adjustment) to track break-even live. Add expenses beyond the space cost, and charity-giving rules, from the event’s own edit panel — the gear icon, available whether the event is upcoming, live, or already in its past-events history, so an expense can be added before, during, or after. Draft events can be cloned for a recurring market.' },
+  { title: 'Events', body: 'Set up an event (space cost — $0 is fine, dates, tax rates, item scope, a price adjustment) to track break-even live. Add expenses beyond the space cost, charity-giving rules, and automatic discounts, from the event’s own edit panel — the gear icon, available whether the event is upcoming, live, or already in its past-events history, so an expense can be added before, during, or after. An automatic discount (a category, or everything at the event) is taken off at checkout with no cashier action, and stacks with a ticket line’s own manual discount. Draft events can be cloned for a recurring market, discount rules included.' },
   { title: 'Reports', body: 'Revenue, profit, and tax over a date range; cost/profit by item and by salesperson; material cost owed to each creator, by show (see Items); every event’s "true profit" and a trend of it over time; inventory value; voids and returns; and your mailing-list signups, exportable as a CSV. "Print this section" turns whichever sub-tab you\'re on into a clean, letterhead-topped document (your browser\'s own print-to-PDF — pick "Save as PDF" in the print dialog); "Print full report" does the same for every section at once, each starting on its own page. The dropdown next to the date range lets you pick one specific event instead — every section (and both print buttons) then scopes to just that event\'s own sales, ignoring the date range entirely, and clicking a date-range button switches back.' },
-  { title: 'Settings', body: 'Admin-only: accounts and roles, branding, email alerts (used for receipt emails and the low-stock digest), card processors, tax presets, backups, and license status. "Allow stock to go negative" (Inventory) is on by default — a sale, manual Sell, or consignment send always goes through even past what\'s on record; turn it off to block those instead once an item or variant would drop below 0. On the hosted platform, a "Billing" card also appears here once subscription payment is set up, for managing your own plan.' },
+  { title: 'Settings', body: 'Admin-only: accounts and roles, branding, email alerts (used for receipt emails and the low-stock digest), card processors, tax presets, backups, license status, and standalone discounts. A standalone discount (Discounts card) is always active, any sale, any time — for a discount that only runs during one event, set that up on the event itself instead (Events → edit an event). "Allow stock to go negative" (Inventory) is on by default — a sale, manual Sell, or consignment send always goes through even past what\'s on record; turn it off to block those instead once an item or variant would drop below 0. On the hosted platform, a "Billing" card also appears here once subscription payment is set up, for managing your own plan.' },
 ];
 function renderHelp() {
   $('helpList').innerHTML = HELP_SECTIONS.map(s => `<div class="rn-entry"><div class="rn-head"><b>${esc(s.title)}</b></div><p style="margin:4px 0 0">${esc(s.body)}</p></div>`).join('');

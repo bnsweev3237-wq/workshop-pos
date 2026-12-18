@@ -21,10 +21,27 @@ function applyDiscount(l, rawAmt) {
   return Math.min(rawAmt, Math.max(0, value));
 }
 
+// Mirrors applyDiscount's shape, but for an automatically-matched discount_rules row (see
+// findDiscountRule in the checkout route below) rather than a line's own manual
+// discountType/discountValue. Same cap-at-zero behavior; never negative, never more than the
+// line itself is worth.
+function applyAutoDiscount(rawAmt, rule) {
+  if (!rule || rawAmt <= 0) return 0;
+  const value = Number(rule.discount_value) || 0;
+  if (!value) return 0;
+  if (rule.discount_type === 'pct') return rawAmt * Math.min(100, Math.max(0, value)) / 100;
+  return Math.min(rawAmt, Math.max(0, value));
+}
+
 // A line that costs nothing — priced at $0 outright (a manually-added "buy X get Y free"
 // reward), or discounted down to $0 — never itself counts as "bought" toward earning more of
 // any promo (see the buy-X-get-Y block below), and is what that block looks for when deciding
-// whether a free-claimed reward-item line is actually earned.
+// whether a free-claimed reward-item line is actually earned. Deliberately only considers the
+// line's own manual discount, not an automatic category/event discount_rules match — a line
+// that's merely caught up in a store-wide sale isn't the same thing as one someone chose to
+// zero out, and checking it here would mean re-resolving the item's categories before the
+// promo block even runs. An item 100%-off from both at once is a rare enough edge case that
+// this stays the simpler, narrower check.
 function isLineFree(l) {
   const rawAmt = num(l.price) * num(l.qty);
   return num(l.price) <= 0 || (rawAmt > 0 && applyDiscount(l, rawAmt) >= rawAmt);
@@ -33,10 +50,14 @@ function isLineFree(l) {
 // Splits one ticket line's charge into its pre-tax and tax portions — ported 1:1 from the
 // artifact's client-side version, just now computed authoritatively on the server instead of
 // trusted from the client, since a tampered client could otherwise misreport a sale's total.
-function lineTaxSplit(l, included) {
+// autoDiscAmt (an automatic category/event discount_rules match, already resolved by the
+// caller) comes off first; a line's own manual discount then takes a further cut off whatever
+// is left — the two stack rather than one overriding the other.
+function lineTaxSplit(l, included, autoDiscAmt = 0) {
   const rawAmt = (Number(l.price) || 0) * (Number(l.qty) || 0);
-  const discAmt = applyDiscount(l, rawAmt);
-  const amt = rawAmt - discAmt;
+  const afterAuto = Math.max(0, rawAmt - (Number(autoDiscAmt) || 0));
+  const discAmt = applyDiscount(l, afterAuto);
+  const amt = afterAuto - discAmt;
   const rate = (Number(l.taxRate) || 0) / 100;
   if (included && rate > 0) {
     const sub = amt / (1 + rate);
@@ -188,6 +209,32 @@ router.post('/', requireLogin, (req, res) => {
     else categoryRuleMap.set(r.category, r.charity_pct);
   }
 
+  // Automatic discount rules (server/routes/discounts.js) — standalone ones (event_id NULL)
+  // apply to every sale; this event's own ones only while it's the event on the sale. Loaded
+  // once, same reasoning as charity rules just above. Precedence, most to least specific: this
+  // event's category rule, then this event's all-items catch-all, then the standalone category
+  // rule, then the standalone all-items catch-all — only one ever applies per line, never
+  // stacked with another discount_rules match, same "first match wins" simplicity charity rules
+  // already use. A line's own manual discount (discountType/discountValue) is a separate thing
+  // entirely and always stacks on top of whichever of these matched (see lineTaxSplit).
+  const eventDiscountRules = b.eventId
+    ? db.prepare('SELECT category, discount_type, discount_value FROM discount_rules WHERE event_id = ?').all(b.eventId)
+    : [];
+  const standaloneDiscountRules = db.prepare('SELECT category, discount_type, discount_value FROM discount_rules WHERE event_id IS NULL').all();
+  const eventDiscountCatMap = new Map();
+  let eventDiscountAll = null;
+  for (const r of eventDiscountRules) { if (r.category === '') eventDiscountAll = r; else eventDiscountCatMap.set(r.category, r); }
+  const standaloneDiscountCatMap = new Map();
+  let standaloneDiscountAll = null;
+  for (const r of standaloneDiscountRules) { if (r.category === '') standaloneDiscountAll = r; else standaloneDiscountCatMap.set(r.category, r); }
+  function findDiscountRule(itemCats) {
+    for (const c of itemCats) if (eventDiscountCatMap.has(c)) return { ...eventDiscountCatMap.get(c), source: 'event', category: c };
+    if (eventDiscountAll) return { ...eventDiscountAll, source: 'event', category: '' };
+    for (const c of itemCats) if (standaloneDiscountCatMap.has(c)) return { ...standaloneDiscountCatMap.get(c), source: 'standalone', category: c };
+    if (standaloneDiscountAll) return { ...standaloneDiscountAll, source: 'standalone', category: '' };
+    return null;
+  }
+
   let subtotal = 0, tax = 0, profit = 0, charityDue = 0;
   const stockChanges = [];
   // Aggregated per item/variant (`${table}:${id}` -> { have, qty, label }) rather than checked
@@ -196,7 +243,20 @@ router.post('/', requireLogin, (req, res) => {
   const stockNeeded = new Map();
   const finalLines = [];
   for (const l of lines) {
-    const { sub, tax: lineTax, discAmt } = lineTaxSplit(l, included);
+    // Item + its categories are resolved up front now (not just inside the item block further
+    // down, the way this used to work before discount rules existed) because the auto-discount
+    // has to be known BEFORE lineTaxSplit runs — unlike charityRule/charityAmt below, which are
+    // purely informational, this one changes what's actually charged. A custom (non-catalog)
+    // line has no item/categories, so only an all-items catch-all rule can ever match it.
+    let item = null, itemCats = [];
+    if (l.itemId) {
+      item = db.prepare('SELECT * FROM items WHERE id = ?').get(l.itemId);
+      if (item) itemCats = db.prepare('SELECT category FROM item_categories WHERE item_id = ? ORDER BY category').all(l.itemId).map((r) => r.category);
+    }
+    const discountRule = findDiscountRule(itemCats);
+    const autoDiscAmt = discountRule ? applyAutoDiscount(num(l.price) * num(l.qty), discountRule) : 0;
+
+    const { sub, tax: lineTax, discAmt } = lineTaxSplit(l, included, autoDiscAmt);
     subtotal += sub; tax += lineTax;
     const discountType = discAmt > 0 ? (l.discountType === 'amt' ? 'amt' : 'pct') : null;
     const discountValue = discAmt > 0 ? Number(l.discountValue) || 0 : null;
@@ -217,47 +277,55 @@ router.post('/', requireLogin, (req, res) => {
     // to each creator" breakdown (public/app.js's renderRptByCreator) reads these straight off
     // lines_json, never re-resolved live from the current item/creator rows.
     let creatorId = null, creatorName = null, materialCost = null;
-    if (l.itemId) {
-      const item = db.prepare('SELECT * FROM items WHERE id = ?').get(l.itemId);
-      if (item) {
-        if (l.variantId) variant = db.prepare('SELECT * FROM item_variants WHERE id = ? AND item_id = ?').get(l.variantId, l.itemId);
-        if (variant) lineName = `${item.name} — ${variantLabel(JSON.parse(variant.values_json || '[]'))}`;
-        const lineProfit = sub - item.cost * (Number(l.qty) || 0);
-        profit += lineProfit;
-        materialCost = item.cost;
-        if (item.creator_id) {
-          creatorId = item.creator_id;
-          creatorName = db.prepare('SELECT name FROM creators WHERE id = ?').get(creatorId)?.name || null;
-        }
-        // Always decrement stock, test sale or not — items are split into independent real
-        // and test catalogs (see schema.sql), so this only ever touches whichever side the
-        // sold item itself belongs to. That's what lets a test sale actually exercise stock
-        // changes, the whole point of a test item having its own stock in the first place.
-        // A variant's stock is tracked completely independently of its parent item's own
-        // stock (see schema.sql) — a variant line decrements item_variants, never items.
-        const change = variant
-          ? { table: 'item_variants', id: variant.id, qty: Number(l.qty) || 0 }
-          : { table: 'items', id: l.itemId, qty: Number(l.qty) || 0 };
-        stockChanges.push(change);
-        const needKey = `${change.table}:${change.id}`;
-        if (!stockNeeded.has(needKey)) stockNeeded.set(needKey, { have: variant ? variant.stock : item.stock, qty: 0, label: lineName });
-        stockNeeded.get(needKey).qty += change.qty;
-        // An item can belong to several categories now — the first one (alphabetically, via
-        // the ORDER BY below) that has a matching rule wins. Same "first match" simplicity as
-        // before, just checking a list instead of one string.
-        const itemCats = db.prepare('SELECT category FROM item_categories WHERE item_id = ? ORDER BY category').all(l.itemId).map((r) => r.category);
-        const matchedCat = itemCats.find((c) => categoryRuleMap.has(c));
-        let effectivePct = null;
-        if (matchedCat) { effectivePct = categoryRuleMap.get(matchedCat); charityRule = matchedCat; }
-        else if (allSalesPct != null) { effectivePct = allSalesPct; charityRule = ''; }
-        if (effectivePct) {
-          charityPct = effectivePct;
-          charityAmt = Math.max(0, lineProfit) * effectivePct / 100;
-          charityDue += charityAmt;
-        }
+    if (item) {
+      if (l.variantId) variant = db.prepare('SELECT * FROM item_variants WHERE id = ? AND item_id = ?').get(l.variantId, l.itemId);
+      if (variant) lineName = `${item.name} — ${variantLabel(JSON.parse(variant.values_json || '[]'))}`;
+      const lineProfit = sub - item.cost * (Number(l.qty) || 0);
+      profit += lineProfit;
+      materialCost = item.cost;
+      if (item.creator_id) {
+        creatorId = item.creator_id;
+        creatorName = db.prepare('SELECT name FROM creators WHERE id = ?').get(creatorId)?.name || null;
+      }
+      // Always decrement stock, test sale or not — items are split into independent real
+      // and test catalogs (see schema.sql), so this only ever touches whichever side the
+      // sold item itself belongs to. That's what lets a test sale actually exercise stock
+      // changes, the whole point of a test item having its own stock in the first place.
+      // A variant's stock is tracked completely independently of its parent item's own
+      // stock (see schema.sql) — a variant line decrements item_variants, never items.
+      const change = variant
+        ? { table: 'item_variants', id: variant.id, qty: Number(l.qty) || 0 }
+        : { table: 'items', id: l.itemId, qty: Number(l.qty) || 0 };
+      stockChanges.push(change);
+      const needKey = `${change.table}:${change.id}`;
+      if (!stockNeeded.has(needKey)) stockNeeded.set(needKey, { have: variant ? variant.stock : item.stock, qty: 0, label: lineName });
+      stockNeeded.get(needKey).qty += change.qty;
+      // An item can belong to several categories now — the first one (alphabetically, via
+      // the ORDER BY above) that has a matching rule wins. Same "first match" simplicity as
+      // before, just checking a list instead of one string.
+      const matchedCat = itemCats.find((c) => categoryRuleMap.has(c));
+      let effectivePct = null;
+      if (matchedCat) { effectivePct = categoryRuleMap.get(matchedCat); charityRule = matchedCat; }
+      else if (allSalesPct != null) { effectivePct = allSalesPct; charityRule = ''; }
+      if (effectivePct) {
+        charityPct = effectivePct;
+        charityAmt = Math.max(0, lineProfit) * effectivePct / 100;
+        charityDue += charityAmt;
       }
     }
-    finalLines.push({ itemId: l.itemId || null, variantId: variant ? variant.id : null, name: lineName, price: Number(l.price) || 0, qty: Number(l.qty) || 0, taxRate: Number(l.taxRate) || 0, discountType, discountValue, discountAmt: discAmt, charityRule, charityPct, charityAmt, creatorId, creatorName, materialCost });
+    finalLines.push({
+      itemId: l.itemId || null, variantId: variant ? variant.id : null, name: lineName, price: Number(l.price) || 0, qty: Number(l.qty) || 0, taxRate: Number(l.taxRate) || 0,
+      discountType, discountValue, discountAmt: discAmt,
+      // autoDiscountRule mirrors charityRule's shape: the matched category, or '' for the
+      // catch-all, or null if no automatic discount applied at all. autoDiscountSource records
+      // which scope it came from ('event' or 'standalone') for receipts/reports to label it.
+      autoDiscountRule: discountRule ? discountRule.category : null,
+      autoDiscountSource: discountRule ? discountRule.source : null,
+      autoDiscountType: discountRule ? discountRule.discount_type : null,
+      autoDiscountValue: discountRule ? discountRule.discount_value : null,
+      autoDiscountAmt: autoDiscAmt,
+      charityRule, charityPct, charityAmt, creatorId, creatorName, materialCost,
+    });
   }
 
   // Off by default (see server/routes/settings.js) — a sale always goes through regardless of
@@ -465,7 +533,13 @@ router.post('/:id/return', requireLogin, (req, res) => {
     }
     const rawAmt = num(original.price) * num(original.qty);
     const discAmt = applyDiscount(original, rawAmt);
-    const perUnit = num(original.qty) > 0 ? (rawAmt - discAmt) / num(original.qty) : 0;
+    // The original sale's auto-discount (if any) was already resolved once, at checkout, and
+    // stored as a flat dollar amount on the line — re-matching categories/rules against
+    // whatever's configured NOW would be wrong (a rule can change or be deleted after the
+    // sale). Straight division prorates it evenly across the original quantity, same as discAmt
+    // already does just below.
+    const autoDiscAmt = num(original.autoDiscountAmt);
+    const perUnit = num(original.qty) > 0 ? (rawAmt - discAmt - autoDiscAmt) / num(original.qty) : 0;
     const synthetic = { price: perUnit, qty, taxRate: num(original.taxRate) };
     const { sub, tax: lineTax } = lineTaxSplit(synthetic, !!sale.tax_included);
     subtotal += sub; tax += lineTax;

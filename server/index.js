@@ -222,6 +222,7 @@ function mountTenantScopedRoutes(app) {
   app.use('/api/subscribers', require('./routes/subscribers'));
   app.use('/api/consignment', require('./routes/consignment'));
   app.use('/api/charity-rules', require('./routes/charityRules'));
+  app.use('/api/discount-rules', require('./routes/discounts'));
   app.use('/api/maintenance', require('./routes/maintenance'));
   app.use('/api/test-data', require('./routes/testData'));
   app.use('/api/email-settings', require('./routes/email'));
