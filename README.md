@@ -229,6 +229,36 @@ The dollar amounts a rule produces are profit-derived, so they're stripped from 
 (cashier-visible) response the same way profit is — both the per-sale total and the per-line
 figures only appear in the admin/manager/lead Reports endpoints.
 
+## Automatic discounts
+
+A discount rule takes a percentage or flat dollar amount off a line's price *at checkout*, with
+no cashier action — unlike the manual per-line discount (a cashier/manager picks it per
+ticket line) and unlike the event price adjustment above (one blanket % for every item at an
+event, trusted from the client). A rule is either standalone or event-scoped:
+
+- **Standalone** (Settings → Discounts): always active, on any sale, any time — for a
+  permanent sale on a category, or store-wide.
+- **Event-scoped** (Sell page → the event's gear icon → "Automatic discounts for this
+  event"): only while that event is the one on the sale — for a weekend-fair sale that
+  shouldn't outlast the event.
+
+Each rule targets either a specific item **category** or **every item in scope** (the "all
+items"/"all sales" checkbox — the event-wide equivalent of the catch-all charity rule). When
+more than one rule could match the same line, the most specific one wins: the event's own
+category rule beats the event's all-items catch-all, which beats the standalone category rule,
+which beats the standalone all-items catch-all. Only one discount rule ever applies per line —
+never stacked with another rule — but it always stacks with a line's own manual discount,
+taken off first, with the manual discount then applied to what's left. A custom (off-catalog)
+ticket item has no category, so only an all-items catch-all rule can ever discount it.
+
+Matching is entirely server-side, from the item's actual categories and whatever rules are
+configured at the moment of checkout — never trusted from the client, so a tampered request
+can't skip or invent a discount. The Sell page ticket shows a live preview (labeled with which
+rule matched, since — unlike the manual discount — the cashier didn't choose it) before
+checkout confirms it. Each sale line snapshots the matched rule and dollar amount at the time,
+so a later change to a rule or an item's category never rewrites a past sale's receipt, and a
+partial return prorates the original amount rather than re-matching against today's rules.
+
 ## Items available at an event
 
 By default every item in the catalog can be sold at any event — the same as before this

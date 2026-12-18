@@ -122,6 +122,13 @@ router.post('/:id/clone', requireEventManage, (req, res) => {
     for (const r of db.prepare('SELECT category, charity_pct FROM event_charity_rules WHERE event_id = ?').all(src.id)) {
       insertRule.run(uid(), newId, r.category, r.charity_pct, Date.now());
     }
+    // Only this event's OWN discount rules — a standalone rule (event_id NULL) already applies
+    // everywhere, cloning it onto the new event too would be a no-op at best and a confusing
+    // duplicate entry in its own discount list at worst.
+    const insertDiscount = db.prepare('INSERT INTO discount_rules (id, event_id, category, discount_type, discount_value, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+    for (const r of db.prepare('SELECT category, discount_type, discount_value FROM discount_rules WHERE event_id = ?').all(src.id)) {
+      insertDiscount.run(uid(), newId, r.category, r.discount_type, r.discount_value, Date.now());
+    }
   });
   tx();
   res.json(toPublic(db.prepare('SELECT * FROM events WHERE id = ?').get(newId)));
@@ -153,15 +160,17 @@ router.post('/:id/items', requireEventManage, (req, res) => {
   res.json({ ok: true, items: selectedItems(event.id) });
 });
 
-// Deletes any charity rules and item selections for this event first — both reference
-// events(id) with foreign keys enforced, so deleting an event that still has either attached
-// would otherwise fail outright (and silently, from the UI's point of view). sales and
+// Deletes any charity rules, discount rules, and item selections for this event first — all
+// reference events(id) with foreign keys enforced, so deleting an event that still has any
+// attached would otherwise fail outright (and silently, from the UI's point of view); a
+// standalone discount rule (event_id NULL) is untouched, it was never this event's. sales and
 // voided_sales also reference events(id), but those are financial/audit records worth
 // keeping even once the event itself is gone — so those just get detached (event_id set to
 // NULL, which the schema allows) rather than deleted.
 router.delete('/:id', requireEventManage, (req, res) => {
   const tx = db.transaction(() => {
     db.prepare('DELETE FROM event_charity_rules WHERE event_id = ?').run(req.params.id);
+    db.prepare('DELETE FROM discount_rules WHERE event_id = ?').run(req.params.id);
     db.prepare('DELETE FROM event_items WHERE event_id = ?').run(req.params.id);
     db.prepare('DELETE FROM event_expenses WHERE event_id = ?').run(req.params.id);
     db.prepare('UPDATE sales SET event_id = NULL WHERE event_id = ?').run(req.params.id);

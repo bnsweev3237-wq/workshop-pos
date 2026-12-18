@@ -302,6 +302,11 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 .tline .taxmini input.overridden { border-color: var(--accent); color: var(--accent); }
 .tline .discBtn { font-size: 11px; font-weight: 600; }
 .tline .discBtn.on { color: var(--accent); }
+/* Shown only when a category/event discount_rules row automatically applies to this ticket
+   line — explains why its price dropped, since (unlike the manual per-line discount) the
+   cashier never chose this one themselves. Forced onto its own full-width wrapped line, same
+   trick as .tline .nm above (flex-wrap container, no fixed basis otherwise). */
+.tline-auto-disc { flex: 1 1 100%; font-size: 11px; color: var(--accent); }
 .tline-discount { display: flex; align-items: center; gap: 8px; padding: 0 0 9px; margin-top: -9px; border-bottom: 1px dashed var(--line); }
 .tline-discount .discType { padding: 5px 6px; font-size: 12px; }
 .tline-discount .discValue { width: 70px; padding: 5px 6px; font-size: 12px; }
@@ -369,6 +374,14 @@ tr.lib-detail td { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 .ev-charity-row .ev-charity-name { font-weight: 500; }
 .ev-charity-row .ev-charity-pct { color: var(--warn); font-weight: 600; font-variant-numeric: tabular-nums; }
 .ev-charity-row .icon-btn { font-size: 15px; padding: 2px 6px; }
+/* Discount rule rows (event-scoped, in the event edit panel, and standalone, in Settings) —
+   same look as the charity rows above, just with the accent color instead of warn since this
+   one actually changes what's charged rather than being a pledge. */
+.discount-rule-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+.discount-rule-row:last-child { border-bottom: none; }
+.discount-rule-row .discount-rule-name { font-weight: 500; }
+.discount-rule-row .discount-rule-value { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.discount-rule-row .icon-btn { font-size: 15px; padding: 2px 6px; }
 
 .app-footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--line); }
 

@@ -266,6 +266,29 @@ CREATE TABLE IF NOT EXISTS event_charity_rules (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_charity_rules_event_category ON event_charity_rules(event_id, category);
 
+-- Automatic discount rules, matched and applied server-side at checkout against a ticket
+-- line's item category (server/routes/sales.js) — unlike event_charity_rules above (which
+-- only computes a % of profit owed to charity, never changing what's charged), a matched rule
+-- here actually reduces the price the customer pays. `category = ''` is the same "every item
+-- in scope" sentinel as charity rules. `event_id` is nullable: NULL means a standalone rule
+-- that's always active, on any sale, regardless of event — kept as a genuine NULL rather than
+-- a '' sentinel like category, since SQLite's FK check exempts NULL values, so this stays a
+-- real, enforceable reference to events(id) whenever it is set. A rule with both event_id and
+-- category set only discounts that category while that event is the one on the sale; event_id
+-- NULL + category '' is a permanent store-wide sale. The unique index can't cover standalone
+-- rows (SQLite never treats two NULLs as equal, so it wouldn't actually stop two standalone
+-- rows for the same category) — that's enforced in server/routes/discounts.js instead, the
+-- same place the upsert-by-category logic for event-scoped rules lives.
+CREATE TABLE IF NOT EXISTS discount_rules (
+  id TEXT PRIMARY KEY,
+  event_id TEXT REFERENCES events(id),
+  category TEXT NOT NULL DEFAULT '',
+  discount_type TEXT NOT NULL,
+  discount_value REAL NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_discount_rules_event_category ON discount_rules(event_id, category) WHERE event_id IS NOT NULL;
+
 -- `lines_json` holds each sale's line items exactly as the receipt/reports code expects.
 -- `user_name` is a snapshot of who rang it up at the time, kept even if that account is
 -- later renamed or removed — `user_id` alone would go stale. Both are only ever written
