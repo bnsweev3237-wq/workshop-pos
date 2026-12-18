@@ -543,10 +543,27 @@ still in progress. Nothing is deleted or hidden for good: check the "Show comple
 the list, or filter by that status, to review them again; the explicit status filter always
 wins over the checkbox, so filtering by "Picked up" shows exactly those regardless of it.
 
+An order with items also gets a "→ Consignment" button (if Consignment is on your plan and at
+least one partner's been added) for when it makes more sense to put the finished pieces in a
+partner's shop than hand them straight to the original customer. Pick a partner and confirm —
+every line in the order goes out to that partner's shelf in one go, through the exact same
+`POST /api/consignment/items` each line on the Consignment tab's own "send inventory" form
+already goes through, so stock comes out and the cost/price snapshot work identically either
+way. The order itself is marked "Picked up" with a note recording where it went, rather than
+deleted — its own line items stay as a record of what was ordered. If stock runs out partway
+through (only possible with "Allow stock to go negative" off), whichever lines already went
+out stay sent; there's no rollback, and the error says so.
+
 ## Reports
 
 Reports is organized into sub-tabs (admin/manager/lead), sharing one date-range selector
-across the ones that use it:
+across the ones that use it. Next to it, an "All events" dropdown lets you pick one specific
+event instead — every sub-tab that reads from the date range (everything but Inventory, which
+is always a point-in-time snapshot) then scopes to just that event's own sales, ignoring the
+date range entirely for as long as an event stays picked; clicking a date-range button switches
+back to range-based browsing. Both "Print this section" and "Print full report" (see below)
+carry the same scoping over into the printed document, showing the event's name instead of a
+date range wherever that'd otherwise appear.
 
 - **Overview**: revenue/profit/tax stat tiles, revenue by day, top items, payment type split.
 - **By salesperson**: revenue, true profit, and sale count per person who rang up a sale

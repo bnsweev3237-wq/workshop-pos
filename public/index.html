@@ -684,11 +684,14 @@
           <button class="btn sm" id="rptExportAccountingCsv">⤓ Export accounting CSV</button>
         </div>
       </div>
-      <div class="seg" id="rptRangeSeg" style="margin-top:14px">
-        <button data-range="today">Today</button>
-        <button data-range="7" class="on">Last 7 days</button>
-        <button data-range="30">Last 30 days</button>
-        <button data-range="all">All time</button>
+      <div class="row" style="grid-template-columns:220px 1fr;gap:12px;margin-top:14px;align-items:center">
+        <select id="rptEventFilter"><option value="">All events</option></select>
+        <div class="seg" id="rptRangeSeg" style="margin:0">
+          <button data-range="today">Today</button>
+          <button data-range="7" class="on">Last 7 days</button>
+          <button data-range="30">Last 30 days</button>
+          <button data-range="all">All time</button>
+        </div>
       </div>
       <div class="hint" id="rptRangeHint"></div>
       <nav class="tabs sub" id="rptTabs" style="margin-top:14px">
@@ -1181,6 +1184,23 @@
         <button class="icon-btn" id="variantPickClose" title="Close">×</button>
       </div>
       <div id="variantPickList"></div>
+    </div>
+  </div>
+
+  <div class="modal" id="orderToConsignModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" style="max-width:480px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h2 style="margin:0">Send to consignment</h2>
+        <button class="icon-btn" id="orderToConsignClose" title="Close">×</button>
+      </div>
+      <div class="hint" style="margin-top:-4px;margin-bottom:10px">Sends every item in this order to a partner's shelf instead of fulfilling it directly — each line comes out of that item's stock right away, same as a normal consignment send, and the order itself gets marked "Picked up" with a note recording where it went.</div>
+      <label for="orderToConsignPartner">Partner</label>
+      <select id="orderToConsignPartner"></select>
+      <div id="orderToConsignPreview" style="margin-top:12px"></div>
+      <div class="btn-row">
+        <button class="btn primary sm" id="orderToConsignSend">Send to consignment</button>
+        <button class="btn sm" id="orderToConsignCancel">Cancel</button>
+      </div>
     </div>
   </div>
 </div>
