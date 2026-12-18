@@ -684,11 +684,14 @@
           <button class="btn sm" id="rptExportAccountingCsv">⤓ Export accounting CSV</button>
         </div>
       </div>
-      <div class="seg" id="rptRangeSeg" style="margin-top:14px">
-        <button data-range="today">Today</button>
-        <button data-range="7" class="on">Last 7 days</button>
-        <button data-range="30">Last 30 days</button>
-        <button data-range="all">All time</button>
+      <div class="row" style="grid-template-columns:220px 1fr;gap:12px;margin-top:14px;align-items:center">
+        <select id="rptEventFilter"><option value="">All events</option></select>
+        <div class="seg" id="rptRangeSeg" style="margin:0">
+          <button data-range="today">Today</button>
+          <button data-range="7" class="on">Last 7 days</button>
+          <button data-range="30">Last 30 days</button>
+          <button data-range="all">All time</button>
+        </div>
       </div>
       <div class="hint" id="rptRangeHint"></div>
       <nav class="tabs sub" id="rptTabs" style="margin-top:14px">

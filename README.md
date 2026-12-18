@@ -546,7 +546,13 @@ wins over the checkbox, so filtering by "Picked up" shows exactly those regardle
 ## Reports
 
 Reports is organized into sub-tabs (admin/manager/lead), sharing one date-range selector
-across the ones that use it:
+across the ones that use it. Next to it, an "All events" dropdown lets you pick one specific
+event instead — every sub-tab that reads from the date range (everything but Inventory, which
+is always a point-in-time snapshot) then scopes to just that event's own sales, ignoring the
+date range entirely for as long as an event stays picked; clicking a date-range button switches
+back to range-based browsing. Both "Print this section" and "Print full report" (see below)
+carry the same scoping over into the printed document, showing the event's name instead of a
+date range wherever that'd otherwise appear.
 
 - **Overview**: revenue/profit/tax stat tiles, revenue by day, top items, payment type split.
 - **By salesperson**: revenue, true profit, and sale count per person who rang up a sale

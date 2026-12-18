@@ -3068,6 +3068,35 @@ function rptWindow(key) {
   const earliest = all.length ? Math.min(...all.map(s => s.createdAt || now)) : now;
   return { start: dayStart(earliest), end: now };
 }
+let rptEventFilter = '';
+// Single source of truth for what "in range" means right now, used by the live tabs, the CSV
+// export, and the printable report alike — either the date-range segment above (the normal
+// case), or one specific event if the picker next to it has one chosen, in which case the date
+// range is ignored entirely (an event already has its own natural boundary) and everything
+// scopes to just that event's own sales.
+function currentReportScope() {
+  if (rptEventFilter) {
+    const ev = events.find((e) => e.id === rptEventFilter);
+    const inRange = fullSales.filter((s) => !!s.test === testMode && s.eventId === rptEventFilter);
+    const times = inRange.map((s) => s.createdAt || 0).filter(Boolean);
+    const start = times.length ? dayStart(Math.min(...times)) : (ev && ev.start ? new Date(ev.start + 'T00:00:00').getTime() : Date.now());
+    const end = times.length ? Math.max(...times) : Date.now();
+    return { inRange, start, end, event: ev || null };
+  }
+  const { start, end } = rptWindow(rptRange);
+  const inRange = fullSales.filter((s) => !!s.test === testMode && (s.createdAt || 0) >= start && (s.createdAt || 0) <= end);
+  return { inRange, start, end, event: null };
+}
+// Kept in sync with the real events list on every render — an event deleted while it was the
+// active filter falls back to "All events" rather than silently showing stale/empty data.
+function rebuildRptEventFilterOptions() {
+  const sel = $('rptEventFilter');
+  const current = sel.value;
+  const evs = events.filter((e) => !!e.test === testMode).slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+  sel.innerHTML = '<option value="">All events</option>' + evs.map((e) => `<option value="${e.id}">${esc(e.name || 'Event')}${e.start ? ' — ' + new Date(e.start + 'T00:00:00').toLocaleDateString() : ''}</option>`).join('');
+  if (evs.some((e) => e.id === current)) sel.value = current;
+  else { sel.value = ''; rptEventFilter = ''; }
+}
 async function renderReports() {
   const [sold, returned] = await Promise.all([api('GET', '/api/sales/full'), api('GET', '/api/sales/returns')]);
   // Each return is shaped exactly like a sale but negated (server/routes/sales.js) — merging it
@@ -3081,12 +3110,14 @@ async function renderReports() {
     api('GET', `/api/materials?test=${testMode ? 1 : 0}`),
     api('GET', '/api/sales/voids'),
   ]);
-  const { start, end } = rptWindow(rptRange);
-  const inRange = fullSales.filter(s => !!s.test === testMode && (s.createdAt || 0) >= start && (s.createdAt || 0) <= end);
+  rebuildRptEventFilterOptions();
+  const { inRange, start, end, event } = currentReportScope();
   const saleCount = inRange.filter(s => !s.isReturn).length;
   const returnCount = inRange.filter(s => s.isReturn).length;
   const fmtDate = ms => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  $('rptRangeHint').textContent = `${fmtDate(start)} – ${fmtDate(end)} · ${saleCount ? `${saleCount} sale${saleCount === 1 ? '' : 's'}` : 'no sales yet'}${returnCount ? ` · ${returnCount} return${returnCount === 1 ? '' : 's'}` : ''}`;
+  const rangeLabel = event ? (event.name || 'Event') : `${fmtDate(start)} – ${fmtDate(end)}`;
+  $('rptRangeSeg').classList.toggle('disabled', !!event);
+  $('rptRangeHint').textContent = `${rangeLabel} · ${saleCount ? `${saleCount} sale${saleCount === 1 ? '' : 's'}` : 'no sales yet'}${returnCount ? ` · ${returnCount} return${returnCount === 1 ? '' : 's'}` : ''}`;
   const revenue = inRange.reduce((n, s) => n + num(s.total), 0);
   const profit = inRange.reduce((n, s) => n + num(s.profit), 0);
   const tax = inRange.reduce((n, s) => n + num(s.tax), 0);
@@ -3308,7 +3339,10 @@ function renderRptCost(inRange) {
 }
 function renderRptEvents() {
   const box = $('rptEventsList');
-  const evs = events.filter(e => !!e.test === testMode).slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+  let evs = events.filter(e => !!e.test === testMode).slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+  // Picking one event in the filter above scopes this list down to just it too — otherwise
+  // every other event would still clutter a view that's supposed to be about just this one.
+  if (rptEventFilter) evs = evs.filter((e) => e.id === rptEventFilter);
   $('rptEventsEmpty').hidden = evs.length > 0;
   box.innerHTML = '';
   for (const ev of evs) {
@@ -3396,9 +3430,8 @@ function toCsvText(rows, columns) {
   return lines.join('\r\n') + '\r\n';
 }
 $('rptExportAccountingCsv').onclick = () => {
-  const { start, end } = rptWindow(rptRange);
-  const inRange = fullSales.filter(s => !!s.test === testMode && (s.createdAt || 0) >= start && (s.createdAt || 0) <= end);
-  if (!inRange.length) { toast('Nothing to export in this date range'); return; }
+  const { inRange, start, end, event } = currentReportScope();
+  if (!inRange.length) { toast(event ? `Nothing to export for "${event.name || 'this event'}"` : 'Nothing to export in this date range'); return; }
   const rows = inRange.slice().sort((a, b) => a.createdAt - b.createdAt).map((s) => ({
     Date: new Date(s.createdAt).toLocaleString(),
     Type: s.isReturn ? 'Return' : 'Sale',
@@ -3418,7 +3451,8 @@ $('rptExportAccountingCsv').onclick = () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   const fmt = (ms) => new Date(ms).toISOString().slice(0, 10);
-  a.download = `craftium-accounting-${fmt(start)}-to-${fmt(end)}${testMode ? '-test' : ''}.csv`;
+  const scopePart = event ? (event.name || 'event').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'event' : `${fmt(start)}-to-${fmt(end)}`;
+  a.download = `craftium-accounting-${scopePart}${testMode ? '-test' : ''}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
@@ -3738,7 +3772,8 @@ function reportByCreatorHtml(inRange) {
   return reportTableHtml(['Creator', 'Shows', 'Owed'], rows);
 }
 function reportEventsHtml() {
-  const evs = events.filter((e) => !!e.test === testMode).slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+  let evs = events.filter((e) => !!e.test === testMode).slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+  if (rptEventFilter) evs = evs.filter((e) => e.id === rptEventFilter);
   const rows = evs.map((ev) => {
     const evSalesList = fullSales.filter((s) => s.eventId === ev.id && !!s.test === testMode);
     const revenue = evSalesList.reduce((n, s) => n + num(s.total), 0);
@@ -3834,11 +3869,11 @@ function reportSectionBodyHtml(key, inRange, start, end) {
 // (see .rpt-print-section:not(:first-child) in styles.css) — a single-section print just
 // never triggers that rule since there's only one.
 function fillReportPrintCard(keys) {
-  const { start, end } = rptWindow(rptRange);
-  const inRange = fullSales.filter((s) => !!s.test === testMode && (s.createdAt || 0) >= start && (s.createdAt || 0) <= end);
+  const { inRange, start, end, event } = currentReportScope();
   const fmtDate = (ms) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  const scopeLabel = event ? (event.name || 'Event') : `${fmtDate(start)} – ${fmtDate(end)}`;
   $('reportPrintTitle').textContent = keys.length > 1 ? 'Sales Report' : RPT_SECTION_LABEL[keys[0]];
-  $('reportPrintSub').textContent = `${fmtDate(start)} – ${fmtDate(end)}${testMode ? ' · test mode' : ''}`;
+  $('reportPrintSub').textContent = `${scopeLabel}${testMode ? ' · test mode' : ''}`;
   $('reportPrintBody').innerHTML = keys.map((k) => `<section class="rpt-print-section"><h2>${esc(RPT_SECTION_LABEL[k])}</h2>${reportSectionBodyHtml(k, inRange, start, end)}</section>`).join('');
   fillLetterhead('rptLetterhead', 'rptLetterheadLogo', 'rptLetterheadName');
 }
@@ -3847,7 +3882,16 @@ function fillReportPrintCard(keys) {
 $('rptExportPdf').onclick = () => { printFromCard('printing-report', 'reportPrintCard', () => fillReportPrintCard([rptTab])); };
 $('rptExportFullReport').onclick = () => { printFromCard('printing-report', 'reportPrintCard', () => fillReportPrintCard(RPT_ALL_SECTIONS)); };
 
-document.querySelectorAll('#rptRangeSeg button').forEach(b => b.onclick = () => { rptRange = b.dataset.range; document.querySelectorAll('#rptRangeSeg button').forEach(x => x.classList.toggle('on', x === b)); renderReports(); });
+document.querySelectorAll('#rptRangeSeg button').forEach(b => b.onclick = () => {
+  rptRange = b.dataset.range;
+  // Picking a date range is a deliberate move back to range-based browsing — whichever
+  // event was selected (if any) steps aside rather than silently keeping it active behind
+  // range buttons that would otherwise look like they're doing nothing.
+  rptEventFilter = ''; $('rptEventFilter').value = '';
+  document.querySelectorAll('#rptRangeSeg button').forEach(x => x.classList.toggle('on', x === b));
+  renderReports();
+});
+$('rptEventFilter').addEventListener('change', () => { rptEventFilter = $('rptEventFilter').value; renderReports(); });
 
 // ---------- Settings: sales tracking ----------
 let appSettings = { trackSaleAttribution: true, defaultCardProcessorId: '', allowNegativeStock: true };
@@ -4617,7 +4661,7 @@ const HELP_SECTIONS = [
   { title: 'Consignment', body: 'Inventory placed with a shop or gallery, picked from your regular item catalog — sending it to a partner comes out of that item’s stock right away, same as a sale (admin/manager only). Its price is imported from the item automatically but can be changed per send. "Sent" and "Sold" are editable right in each partner’s table — update them directly for a rotation or a batch of sales, no per-item screen needed. Each partner, and a running total across all of them at the top of the tab, shows how much you’re owed so far (sold × price, after commission) and the cost/retail value of what’s still on their shelf. Removing an entry adds whatever’s still unsold back to your stock. May not be included on every plan.' },
   { title: 'Sell', body: 'Ring up sales, tag them to an open event, and optionally email a receipt — add a customer’s email at checkout and they’ll also get a one-click link to opt into hearing about future fairs, added to your mailing list. Works offline too: a sale made with no connection queues up and syncs once you’re back online.' },
   { title: 'Events', body: 'Set up an event (space cost — $0 is fine, dates, tax rates, item scope, a price adjustment) to track break-even live. Add expenses beyond the space cost, and charity-giving rules, from the event’s own edit panel — the gear icon, available whether the event is upcoming, live, or already in its past-events history, so an expense can be added before, during, or after. Draft events can be cloned for a recurring market.' },
-  { title: 'Reports', body: 'Revenue, profit, and tax over a date range; cost/profit by item and by salesperson; material cost owed to each creator, by show (see Items); every event’s "true profit" and a trend of it over time; inventory value; voids and returns; and your mailing-list signups, exportable as a CSV. "Print this section" turns whichever sub-tab you\'re on into a clean, letterhead-topped document (your browser\'s own print-to-PDF — pick "Save as PDF" in the print dialog); "Print full report" does the same for every section at once, each starting on its own page.' },
+  { title: 'Reports', body: 'Revenue, profit, and tax over a date range; cost/profit by item and by salesperson; material cost owed to each creator, by show (see Items); every event’s "true profit" and a trend of it over time; inventory value; voids and returns; and your mailing-list signups, exportable as a CSV. "Print this section" turns whichever sub-tab you\'re on into a clean, letterhead-topped document (your browser\'s own print-to-PDF — pick "Save as PDF" in the print dialog); "Print full report" does the same for every section at once, each starting on its own page. The dropdown next to the date range lets you pick one specific event instead — every section (and both print buttons) then scopes to just that event\'s own sales, ignoring the date range entirely, and clicking a date-range button switches back.' },
   { title: 'Settings', body: 'Admin-only: accounts and roles, branding, email alerts (used for receipt emails and the low-stock digest), card processors, tax presets, backups, and license status. "Allow stock to go negative" (Inventory) is on by default — a sale, manual Sell, or consignment send always goes through even past what\'s on record; turn it off to block those instead once an item or variant would drop below 0. On the hosted platform, a "Billing" card also appears here once subscription payment is set up, for managing your own plan.' },
 ];
 function renderHelp() {

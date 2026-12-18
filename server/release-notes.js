@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.18.0',
+    date: '2026-12-18',
+    notes: [
+      'Reports now has an "All events" dropdown next to the date range — pick one specific event and every sub-tab (Overview, By salesperson, By item, By creator, Events, Tax, Voids, Returns) scopes to just that event\'s own sales, ignoring the date range entirely until you switch back to a range. Both print buttons carry the same scoping into the printed document, showing the event\'s name in place of a date range.',
+    ],
+  },
+  {
     version: '2.17.0',
     date: '2026-12-15',
     notes: [
