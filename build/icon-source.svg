@@ -7,12 +7,8 @@
   </defs>
   <rect x="0" y="0" width="1024" height="1024" rx="190" fill="url(#bg)"/>
   <path d="M 734.94 712.74 A 300 300 0 1 1 734.94 311.26 L 636.85 399.59 A 168 168 0 1 0 636.85 624.41 Z" fill="#f8f6f2"/>
-  <g stroke="#f8f6f2" stroke-width="8" fill="none" stroke-linecap="round">
-    <path d="M 668 430 Q 700 470 714 500"/>
-  </g>
-  <g transform="translate(772,560) rotate(28)">
-    <path d="M -100 0 L -30 -58 L 108 -58 Q 118 -58 118 -48 L 118 48 Q 118 58 108 58 L -30 58 Z" fill="#e25c27" stroke="#082c45" stroke-width="6" stroke-linejoin="round"/>
-    <circle cx="-62" cy="0" r="15" fill="#082c45"/>
-    <circle cx="-62" cy="0" r="15" fill="none" stroke="#f8f6f2" stroke-width="4"/>
+  <g transform="translate(730,650) rotate(18)">
+    <path d="M -130 -10 L -40 -100 Q -28 -112 -12 -108 L 155 -65 Q 180 -58 180 -32 L 180 95 Q 180 120 155 113 L -95 48 Q -118 42 -126 18 Z" fill="#e25c27" stroke="#082c45" stroke-width="16" stroke-linejoin="round"/>
+    <circle cx="-70" cy="-52" r="26" fill="#082c45"/>
   </g>
 </svg>
