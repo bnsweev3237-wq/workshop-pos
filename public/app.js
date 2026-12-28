@@ -280,6 +280,12 @@ async function afterLogin() {
   // ticketAutoDiscount() — so this one does block the rest of boot, same as cardProcessors above.
   await loadStandaloneDiscountRules();
   loadCreators().catch(() => {}); // the item editor's "Creator" dropdown — not load-bearing for anything above, so it doesn't need to block the rest of boot
+  // The Calculator tab's "pick a material from your library" autocomplete (attachSuggest in
+  // addMaterial()) reads straight off this same `lib` array loadMaterials() fills — with no
+  // boot-time load, it silently had nothing to suggest for anyone who went straight to
+  // Calculator without visiting the Materials tab first this session. Also not load-bearing for
+  // the Sell page itself, so it doesn't block boot either.
+  loadMaterials().catch(() => {});
   trySyncQueuedSales(); // picks up anything still queued from a prior offline session, if we're online now
   if (!pollTimer) {
     pollTimer = setInterval(() => { if (!document.hidden && me) Promise.all([loadPosItems(), loadSales(), loadEvents()]).catch(() => {}); }, 20000);

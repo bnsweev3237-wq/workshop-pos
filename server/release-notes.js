@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.21.2',
+    date: '2026-12-28',
+    notes: [
+      'Fixed: the Calculator tab\'s "pick a material from your library" suggestions could come up empty for a shop that hadn\'t visited the Materials tab yet this session. Your material library now loads right when you sign in, same as everything else the Sell page needs.',
+    ],
+  },
+  {
     version: '2.21.1',
     date: '2026-12-28',
     notes: [
