@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.20.3',
+    date: '2026-12-28',
+    notes: [
+      'Restored the real app icon and favicon (the small navy/orange "C" mark used in the header, browser tab, PWA install, and desktop app) to their original, sharper artwork — the rebrand had briefly swapped them for a rougher hand-drawn stand-in.',
+    ],
+  },
+  {
     version: '2.20.2',
     date: '2026-12-28',
     notes: [
