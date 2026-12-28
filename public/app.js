@@ -4205,8 +4205,8 @@ $('mailCheckNowBtn').onclick = async () => {
 // ---------- Branding (logo, business name, accent color) ----------
 // Public (no login needed) since the login screen itself shows it — see server/routes/branding.
 let branding = { name: '', accentColor: '', logo: '' };
-const DEFAULT_ACCENT = '#c1623d';
-const BRAND_SWATCHES = ['#c1623d', '#b5651d', '#6b7a3d', '#2f7d5b', '#3d6a73', '#7a4a6b'];
+const DEFAULT_ACCENT = '#e25c27';
+const BRAND_SWATCHES = ['#e25c27', '#0b3a59', '#c98a1b', '#2f7d5b', '#3d6a73', '#7a4a6b'];
 async function loadBranding() {
   try { branding = await api('GET', '/api/branding'); } catch { /* offline/unreachable — keep defaults, don't block boot */ }
   applyBranding();

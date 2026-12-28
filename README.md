@@ -373,8 +373,8 @@ Settings → Branding (admin-only) holds your business name, a logo, and an acce
   shows the Craftium mark in that spot instead of going logo-less — upload your own and it
   replaces it there. Printed packing lists/purchase orders don't get this fallback — with no
   logo set, those just show your business name, no image.
-- **Accent color** re-skins the app's buttons, highlights, and links — pick one of the warm
-  presets or any custom color. It's the one thing a shop can make its own; everything else
+- **Accent color** re-skins the app's buttons, highlights, and links — pick one of the preset
+  colors or any custom color. It's the one thing a shop can make its own; everything else
   in the palette (background, text, borders) stays fixed to keep contrast and readability
   consistent regardless of what color is picked.
 

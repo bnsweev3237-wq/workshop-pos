@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.21.0',
+    date: '2026-12-28',
+    notes: [
+      'Brand refresh: Craftium has a new look — navy ink, warm-white surfaces, and an orange accent, with a new logo (and a new display font, Baloo 2, for headings). Updates the app, the sign-in and shop-signup screens, the app icon and favicon, the desktop app\'s icon, and the "Powered by Craftium" mark on printed documents. Nothing about how the app works has changed, and the colors a shop has picked for its own branding (Settings → Branding) are untouched.',
+    ],
+  },
+  {
     version: '2.20.0',
     date: '2026-12-18',
     notes: [

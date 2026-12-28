@@ -6,9 +6,9 @@
 <title>Craftium — Admin console</title>
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/icons/icon-192.png">
-<meta name="theme-color" content="#c1623d">
+<meta name="theme-color" content="#0b3a59">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fraunces:wght@600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Baloo+2:wght@500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/styles.css">
 <style>
   body { background: var(--bg); }
@@ -27,7 +27,7 @@
 
 <div class="login-screen" id="adminLoginScreen">
   <div class="login-card">
-    <div class="login-craftium-banner"><img src="/img/craftium-logo.png" alt="Craftium"></div>
+    <div class="login-craftium-banner"><img class="theme-light-only" src="/img/brand/horizontal-full-color.svg" alt="Craftium"><img class="theme-dark-only" src="/img/brand/horizontal-white.svg" alt="Craftium"></div>
     <h1>Admin console</h1>
     <p class="hint">Platform staff sign-in only — not for tenant accounts.</p>
     <div id="loginError" class="login-error" hidden></div>
@@ -43,7 +43,8 @@
   <header>
     <div>
       <div class="brand-row">
-        <img class="brand-logo" src="/img/craftium-logo.png" alt="Craftium">
+        <img class="brand-logo theme-light-only" src="/img/brand/horizontal-full-color.svg" alt="Craftium">
+        <img class="brand-logo theme-dark-only" src="/img/brand/horizontal-white.svg" alt="Craftium">
         <h1>Admin console</h1>
       </div>
       <p>Platform operations — tenants, staff accounts, email settings, and updates.</p>
