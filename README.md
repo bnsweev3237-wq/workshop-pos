@@ -91,6 +91,11 @@ Working end to end, tested:
   flag for an item no longer made/carried — hidden from the Sell page, Custom Orders, and
   Consignment everywhere (not just at events, like "not for shows"), while staying in the
   catalog, Items tab, and past sales, reversible anytime.
+- A per-item "Hide from the Sell page when out of stock" option, for an item still actively
+  made/carried but temporarily at zero (seasonal, made-to-order, between restocks) — drops it
+  off the Sell grid entirely at zero stock instead of showing a disabled tile, and brings it
+  back on its own the moment it's restocked. Custom Orders, Consignment, and barcode/QR lookups
+  find it either way, unlike Inactive above.
 
 Also working: an Electron desktop package — the same server and UI, running inside a native
 window with its own per-install database in the OS's standard app-data folder — and a GitHub
@@ -824,9 +829,12 @@ back to the free `trial` plan (data and the account itself are untouched — thi
 as suspension). A past-due payment just updates the status shown in Settings while Stripe's own
 retry schedule runs; nothing is cut off mid-grace-period.
 
-**Signup and email verification** — signup collects an owner email address and sends a
-clickable verification link to it (same platform mail config as above); login is blocked with a
-clear "check your email" message (and a resend option) until that link is clicked. Clicking it
+**Signup and email verification** — the sign-up form (`/signup.html`) links to `/terms.html` and
+`/privacy.html` above its submit button; both are static pages, not lawyer-reviewed, with a few
+business-specific values (entity name, data retention, governing law) left as placeholders —
+update them before relying on this for real subscribers. Signup collects an owner email address
+and sends a clickable verification link to it (same platform mail config as above); login is
+blocked with a clear "check your email" message (and a resend option) until that link is clicked. Clicking it
 also logs the owner straight into their new shop — same trust model as a password-reset email —
 and triggers a welcome email with a link to the in-app quick-start guide (`/quickstart.html`,
 also linked from the signup success screen). Tenants created via the operator CLI skip this
