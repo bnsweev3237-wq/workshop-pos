@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.20.4',
+    date: '2026-12-28',
+    notes: [
+      'Added Terms of Service and Privacy Policy pages, linked from sign-up and the app footer.',
+    ],
+  },
+  {
     version: '2.20.3',
     date: '2026-12-28',
     notes: [
