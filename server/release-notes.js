@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.20.1',
+    date: '2026-12-28',
+    notes: [
+      'Refreshed the color scheme to navy and orange on a warm-white background, replacing the previous terracotta/cream theme — across the app, sign-in screens, the desktop app icon, and the browser favicon.',
+    ],
+  },
+  {
     version: '2.20.0',
     date: '2026-12-18',
     notes: [

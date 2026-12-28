@@ -1,14 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#124a70"/>
-      <stop offset="1" stop-color="#082c45"/>
-    </linearGradient>
-  </defs>
-  <rect x="0" y="0" width="1024" height="1024" rx="190" fill="url(#bg)"/>
-  <path d="M 734.94 712.74 A 300 300 0 1 1 734.94 311.26 L 636.85 399.59 A 168 168 0 1 0 636.85 624.41 Z" fill="#f8f6f2"/>
-  <g transform="translate(730,650) rotate(18)">
-    <path d="M -130 -10 L -40 -100 Q -28 -112 -12 -108 L 155 -65 Q 180 -58 180 -32 L 180 95 Q 180 120 155 113 L -95 48 Q -118 42 -126 18 Z" fill="#e25c27" stroke="#082c45" stroke-width="16" stroke-linejoin="round"/>
-    <circle cx="-70" cy="-52" r="26" fill="#082c45"/>
+  <rect x="0" y="0" width="1024" height="1024" rx="190" fill="#073d58"/>
+  <path d="M 734.94 712.74 A 300 300 0 1 1 734.94 311.26 L 636.85 399.59 A 168 168 0 1 0 636.85 624.41 Z" fill="#fef8ee"/>
+  <g transform="translate(740,500) rotate(24)">
+    <path d="M -100 -100 h 200 a 42 42 0 0 1 42 42 v 116 a 42 42 0 0 1 -42 42 h -200 a 42 42 0 0 1 -42 -42 v -116 a 42 42 0 0 1 42 -42 z" fill="#ec6a50"/>
+    <circle cx="-48" cy="-48" r="32" fill="#073d58"/>
+  </g>
+  <g fill="none" stroke="#fef8ee" stroke-width="17" stroke-linecap="round">
+    <path d="M 655 375 Q 630 300 695 288 Q 758 278 742 345 Q 735 380 680 388"/>
   </g>
 </svg>
