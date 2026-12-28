@@ -115,6 +115,13 @@ CREATE TABLE IF NOT EXISTS items (
   -- visible and editable in the Items tab (GET /full always includes it) and in Reports/past
   -- sales, and can be flipped back off at any time — nothing about it is a delete.
   inactive INTEGER NOT NULL DEFAULT 0,
+  -- Unlike inactive above, this is purely presentational and purely stock-driven: when set, the
+  -- Sell page's item grid leaves this item off the grid entirely (instead of showing a disabled
+  -- "out of stock" tile) whenever its current stock — or, for a variant-bearing item, the sum of
+  -- every variant's stock — is at or below zero, and brings it back automatically the moment
+  -- stock is restocked above zero. Never affects Custom Orders, Consignment, or a barcode/QR
+  -- lookup, which still find it regardless, same as not_for_shows.
+  hide_out_of_stock INTEGER NOT NULL DEFAULT 0,
   -- Free-text, for your own reference (care instructions, a supplier quirk, whatever) —
   -- never shown on the Sell page, same visibility as cost/materials.
   notes TEXT,

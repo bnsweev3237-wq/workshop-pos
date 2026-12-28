@@ -124,7 +124,7 @@ const toPublicVariant = (v, itemPrice) => ({ id: v.id, values: JSON.parse(v.valu
 const toFullVariant = (v) => ({ id: v.id, values: JSON.parse(v.values_json || '[]'), itemNo: v.item_no, priceOverride: v.price_override, stock: v.stock, low: v.low });
 
 const toPublicItem = (r, categories, promoFreeName, variants) => ({
-  id: r.id, name: r.name, itemNo: r.item_no, categories: categories || [], price: r.price, stock: r.stock, low: r.low, notForShows: !!r.not_for_shows, test: !!r.test,
+  id: r.id, name: r.name, itemNo: r.item_no, categories: categories || [], price: r.price, stock: r.stock, low: r.low, notForShows: !!r.not_for_shows, hideOutOfStock: !!r.hide_out_of_stock, test: !!r.test,
   promoBuyQty: hasPromo(r) ? r.promo_buy_qty : null, promoGetQty: hasPromo(r) ? r.promo_get_qty : null,
   promoFreeItemId: hasPromo(r) ? r.promo_free_item_id || null : null, promoFreeItemName: hasPromo(r) ? (promoFreeName || null) : null,
   variantGroups: JSON.parse(r.variant_groups_json || '[]'), variants: (variants || []).map((v) => toPublicVariant(v, r.price)),
@@ -134,7 +134,7 @@ const toFullItem = (r, categories, variants, creatorName) => ({
   id: r.id, name: r.name, itemNo: r.item_no, itemType: r.item_type, categories: categories || [], materials: JSON.parse(r.materials_json),
   costMode: r.cost_mode, minutes: r.minutes, rate: r.rate, overhead: r.overhead,
   mode: r.mode, pct: r.pct, round: r.round, override: r.override,
-  stock: r.stock, low: r.low, price: r.price, cost: r.cost, savedAt: r.saved_at, createdAt: r.created_at, notForShows: !!r.not_for_shows,
+  stock: r.stock, low: r.low, price: r.price, cost: r.cost, savedAt: r.saved_at, createdAt: r.created_at, notForShows: !!r.not_for_shows, hideOutOfStock: !!r.hide_out_of_stock,
   notes: r.notes || '', photo: r.photo || '', test: !!r.test,
   promoBuyQty: hasPromo(r) ? r.promo_buy_qty : null, promoGetQty: hasPromo(r) ? r.promo_get_qty : null, promoFreeItemId: hasPromo(r) ? r.promo_free_item_id || null : null,
   variantGroups: JSON.parse(r.variant_groups_json || '[]'), variants: (variants || []).map(toFullVariant),
@@ -360,6 +360,7 @@ router.post('/', requireManageItems, (req, res) => {
     created_at: Date.now(),
     not_for_shows: b.notForShows ? 1 : 0,
     inactive: b.inactive ? 1 : 0,
+    hide_out_of_stock: b.hideOutOfStock ? 1 : 0,
     notes: String(b.notes || '').trim() || null,
     photo,
     test,
@@ -375,11 +376,11 @@ router.post('/', requireManageItems, (req, res) => {
   const categories = [...new Set((Array.isArray(b.categories) ? b.categories : []).map((c) => String(c).trim()).filter(Boolean))];
   const tx = db.transaction(() => {
     db.prepare(`
-      INSERT INTO items (id, name, item_no, item_type, materials_json, cost_mode, minutes, rate, overhead, mode, pct, round, override, stock, low, price, cost, saved_at, created_at, not_for_shows, inactive, notes, photo, test, promo_buy_qty, promo_get_qty, promo_free_item_id, variant_groups_json, creator_id)
-      VALUES (@id, @name, @item_no, @item_type, @materials_json, @cost_mode, @minutes, @rate, @overhead, @mode, @pct, @round, @override, @stock, @low, @price, @cost, @saved_at, @created_at, @not_for_shows, @inactive, @notes, @photo, @test, @promo_buy_qty, @promo_get_qty, @promo_free_item_id, @variant_groups_json, @creator_id)
+      INSERT INTO items (id, name, item_no, item_type, materials_json, cost_mode, minutes, rate, overhead, mode, pct, round, override, stock, low, price, cost, saved_at, created_at, not_for_shows, inactive, hide_out_of_stock, notes, photo, test, promo_buy_qty, promo_get_qty, promo_free_item_id, variant_groups_json, creator_id)
+      VALUES (@id, @name, @item_no, @item_type, @materials_json, @cost_mode, @minutes, @rate, @overhead, @mode, @pct, @round, @override, @stock, @low, @price, @cost, @saved_at, @created_at, @not_for_shows, @inactive, @hide_out_of_stock, @notes, @photo, @test, @promo_buy_qty, @promo_get_qty, @promo_free_item_id, @variant_groups_json, @creator_id)
       ON CONFLICT(id) DO UPDATE SET name=@name, item_type=@item_type, materials_json=@materials_json, cost_mode=@cost_mode, minutes=@minutes,
         rate=@rate, overhead=@overhead, mode=@mode, pct=@pct, round=@round, override=@override, stock=@stock, low=@low,
-        price=@price, cost=@cost, saved_at=@saved_at, not_for_shows=@not_for_shows, inactive=@inactive, notes=@notes, photo=@photo, test=@test,
+        price=@price, cost=@cost, saved_at=@saved_at, not_for_shows=@not_for_shows, inactive=@inactive, hide_out_of_stock=@hide_out_of_stock, notes=@notes, photo=@photo, test=@test,
         promo_buy_qty=@promo_buy_qty, promo_get_qty=@promo_get_qty, promo_free_item_id=@promo_free_item_id, variant_groups_json=@variant_groups_json, creator_id=@creator_id
     `).run(row);
     db.prepare('DELETE FROM item_categories WHERE item_id = ?').run(row.id);

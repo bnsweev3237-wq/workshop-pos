@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.21.0',
+    date: '2026-12-28',
+    notes: [
+      'New per-item option: "Hide from the Sell page when out of stock." Turn it on in an item\'s editor and it drops off the Sell grid entirely at zero stock, instead of sitting there as a disabled tile — and comes right back on its own the moment you restock it. Custom Orders, Consignment, and barcode/QR lookups still find it either way. Separate from marking an item "Inactive," which hides it everywhere, permanently, until you turn it back on.',
+    ],
+  },
+  {
     version: '2.20.4',
     date: '2026-12-28',
     notes: [
