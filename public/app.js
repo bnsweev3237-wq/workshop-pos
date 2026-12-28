@@ -4223,13 +4223,16 @@ function applyBranding() {
   if (branding.accentColor) root.setProperty('--accent', branding.accentColor);
   else root.removeProperty('--accent');
   const name = branding.name || 'Craftium';
-  $('brandName').textContent = name;
   document.title = name;
-  // A shop's own uploaded logo if they've set one; otherwise fall back to the Craftium mark
-  // rather than showing no logo at all — the header is the app's own UI, not a customer-facing
-  // document, so defaulting to Craftium's own branding here is fine. The sign-in screen
-  // doesn't need this fallback too — it already always shows the Craftium banner up top, so
-  // repeating it in this smaller slot right below would just be the same logo shown twice.
+  // A shop's own uploaded logo/name if they've set one, rendered as icon+text since there's no
+  // image for an arbitrary custom name; otherwise show Craftium's own wordmark image instead of
+  // reproducing it as live text in the site's generic heading font. The sign-in screen doesn't
+  // need this fallback too — it already always shows the Craftium banner up top, so repeating it
+  // in this smaller slot right below would just be the same logo shown twice.
+  const hasCustomBrand = !!(branding.name || branding.logo);
+  $('brandName').textContent = name;
+  $('headerBrandRow').hidden = !hasCustomBrand;
+  $('brandWordmark').hidden = hasCustomBrand;
   $('brandLogo').hidden = false;
   $('brandLogo').src = branding.logo || '/icons/icon-512.png';
   $('loginBrandRow').hidden = !branding.logo;

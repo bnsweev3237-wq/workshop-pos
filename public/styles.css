@@ -30,6 +30,7 @@ body { margin: 0; background: radial-gradient(circle at top left, color-mix(in s
 header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
 header .brand-row { display: flex; align-items: center; gap: 12px; }
 .brand-logo { height: 42px; width: auto; max-width: 160px; border-radius: 8px; object-fit: contain; }
+.brand-wordmark { height: 46px; width: auto; max-width: 220px; object-fit: contain; }
 header h1 { margin: 0 0 4px; font-size: 30px; letter-spacing: -.01em; font-family: var(--font-display); font-weight: 600; }
 header p { margin: 0; color: var(--muted); }
 

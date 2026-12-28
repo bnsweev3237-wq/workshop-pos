@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.20.2',
+    date: '2026-12-28',
+    notes: [
+      'The app header now shows the actual Craftium wordmark image instead of spelling out the name in the site\'s regular heading font — a shop with its own business name/logo set in Settings → Branding is unaffected and still shows exactly as before.',
+    ],
+  },
+  {
     version: '2.20.1',
     date: '2026-12-28',
     notes: [
