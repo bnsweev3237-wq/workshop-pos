@@ -1,21 +1,21 @@
 :root {
-  /* Warm artisan palette — terracotta accent over cream/linen neutrals, instead of the cooler
-     slate/green scheme this started with. --accent is also the one thing a shop can override
-     for itself (Settings → Branding); --accent-soft/--warn-soft/--danger-soft derive from it and
-     the current background with color-mix() so a custom accent always gets a sensible tint
-     without needing its own stored value, in both themes. */
-  --bg: #f7f1e6; --card: #fffcf6; --ink: #2b2219; --muted: #7d6f5e; --line: #e7dac2;
-  --accent: #c1623d; --warn: #a8641a; --danger: #b8463a;
+  /* Navy/orange palette — navy ink and an orange accent over warm-white neutrals.
+     --accent is also the one thing a shop can override for itself (Settings → Branding);
+     --accent-soft/--warn-soft/--danger-soft derive from it and the current background with
+     color-mix() so a custom accent always gets a sensible tint without needing its own stored
+     value, in both themes. */
+  --bg: #f8f6f2; --card: #ffffff; --ink: #0b3a59; --muted: #5b7489; --line: #e3ded3;
+  --accent: #e25c27; --warn: #c97f1d; --danger: #c23b2e;
   --accent-soft: color-mix(in srgb, var(--accent) 15%, var(--bg));
   --warn-soft: color-mix(in srgb, var(--warn) 15%, var(--bg));
   --danger-soft: color-mix(in srgb, var(--danger) 13%, var(--bg));
-  --shadow: 0 1px 2px rgba(43,30,15,.05), 0 8px 24px rgba(43,30,15,.08); --overlay: rgba(38,26,14,.5);
+  --shadow: 0 1px 2px rgba(11,58,89,.08), 0 8px 24px rgba(11,58,89,.10); --overlay: rgba(11,58,89,.55);
   --font-display: 'Fraunces', Georgia, serif;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #1b1611; --card: #251f17; --ink: #f1e8da; --muted: #a99b87; --line: #3b3122;
-    --accent: #e08a5f; --warn: #e8a85c; --danger: #e5776b;
+    --bg: #0a1f30; --card: #11314c; --ink: #f3efe7; --muted: #a6b8c7; --line: #1e3c54;
+    --accent: #f0784a; --warn: #e3a94a; --danger: #e8695c;
     --accent-soft: color-mix(in srgb, var(--accent) 20%, var(--bg));
     --warn-soft: color-mix(in srgb, var(--warn) 20%, var(--bg));
     --danger-soft: color-mix(in srgb, var(--danger) 18%, var(--bg));
