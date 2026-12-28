@@ -282,6 +282,16 @@ async function main() {
     ids.processorId = processor.data.id;
     TESTED_PREFIXES.add('/api/card-processors');
 
+    const creator = await client.post('/api/creators', { name: `${TAG}-CREATOR-maker` });
+    assert(creator.status === 200, `${TAG}: creator created`);
+    ids.creatorId = creator.data.id;
+    TESTED_PREFIXES.add('/api/creators');
+
+    const discountRule = await client.post('/api/discount-rules', { category: `${TAG}-CATEGORY`, discountType: 'pct', discountValue: 10 });
+    assert(discountRule.status === 200, `${TAG}: discount rule created`);
+    ids.discountRuleId = discountRule.data.id;
+    TESTED_PREFIXES.add('/api/discount-rules');
+
     const event = await client.post('/api/events', { name: `${TAG}-EVENT-fair`, start: '2026-05-01', days: 1, cost: 50, status: 'ended', test: false });
     assert(event.status === 200, `${TAG}: event created`);
     ids.eventId = event.data.id;
@@ -384,6 +394,7 @@ async function main() {
     '/api/events', `/api/event-expenses?eventId=${aIds.eventId}`, `/api/charity-rules?eventId=${aIds.eventId}`,
     '/api/custom-orders', '/api/sales', '/api/subscribers', '/api/consignment/partners',
     '/api/branding', '/api/email-settings', '/api/auth/users', '/api/settings', '/api/maintenance/backups',
+    '/api/creators', '/api/discount-rules',
   ];
   for (const p of readPaths) {
     await assertNoLeak(alpha, 'alpha', 'BETA', p.replace(aIds.eventId, aIds.eventId));
@@ -412,6 +423,16 @@ async function main() {
   assert(expDelRes.status === 200, 'alpha deleting beta\'s expense id is accepted but scoped to alpha\'s own (empty) table');
   const betaExpenses = await beta.get(`/api/event-expenses?eventId=${bIds.eventId}`);
   assert(betaExpenses.data.some((e) => e.id === bIds.expenseId), 'beta\'s expense survived');
+
+  const creatorDelRes = await alpha.del(`/api/creators/${bIds.creatorId}`);
+  assert(creatorDelRes.status === 200, 'alpha deleting beta\'s creator id is accepted but scoped to alpha\'s own (empty) table');
+  const betaCreators = await beta.get('/api/creators');
+  assert(betaCreators.data.some((c) => c.id === bIds.creatorId), 'beta\'s creator survived alpha\'s delete-by-id attempt');
+
+  const discRuleDelRes = await alpha.del(`/api/discount-rules/${bIds.discountRuleId}`);
+  assert(discRuleDelRes.status === 200, 'alpha deleting beta\'s discount-rule id is accepted but scoped to alpha\'s own (empty) table');
+  const betaDiscountRules = await beta.get('/api/discount-rules');
+  assert(betaDiscountRules.data.some((d) => d.id === bIds.discountRuleId), 'beta\'s discount rule survived alpha\'s delete-by-id attempt');
 
   // ===================================================================================
   // File-level backstop — open each tenant's raw .db file and grep for the other's marker
