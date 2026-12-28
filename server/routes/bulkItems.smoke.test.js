@@ -89,6 +89,22 @@ async function main() {
   const soloInactive = await call('POST', '/api/items', { id: c.data.id, name: 'Plate', price: 30, cost: 6, stock: 1, inactive: false });
   assert(soloInactive.status === 200 && soloInactive.data.inactive === false, 'the single-item save route can flip the flag back off too, not just the bulk one');
 
+  // --- Bulk set/clear "hide from Sell page when out of stock" ---
+  const hideRes = await call('POST', '/api/items/bulk', { ids: [b.data.id, c.data.id], action: 'hideOutOfStock', hideOutOfStock: true });
+  assert(hideRes.status === 200, 'bulk hideOutOfStock-on succeeds');
+  const fullAfterHide = (await call('GET', '/api/items/full')).data;
+  assert(fullAfterHide.find((it) => it.id === b.data.id).hideOutOfStock === true && fullAfterHide.find((it) => it.id === c.data.id).hideOutOfStock === true,
+    'both selected items now carry the flag');
+  assert(fullAfterHide.find((it) => it.id === a.data.id).hideOutOfStock === false, 'the item not included in the selection is unaffected');
+  const publicAfterHide = (await call('GET', '/api/items')).data;
+  assert(publicAfterHide.find((it) => it.id === a.data.id).hideOutOfStock === false, 'the flag also rides along on the public (Sell-page) item shape, not just the full one');
+
+  const unhideRes = await call('POST', '/api/items/bulk', { ids: [b.data.id], action: 'hideOutOfStock', hideOutOfStock: false });
+  assert(unhideRes.status === 200, 'bulk hideOutOfStock-off succeeds');
+  const fullAfterUnhide = (await call('GET', '/api/items/full')).data;
+  assert(fullAfterUnhide.find((it) => it.id === b.data.id).hideOutOfStock === false, 'clearing the flag in bulk drops it from just that item');
+  assert(fullAfterUnhide.find((it) => it.id === c.data.id).hideOutOfStock === true, 'the item not included in the clear request keeps the flag');
+
   // --- Bulk category add/remove ---
   const catAddRes = await call('POST', '/api/items/bulk', { ids, action: 'category', category: 'Holiday', op: 'add' });
   assert(catAddRes.status === 200, 'bulk category-add succeeds');

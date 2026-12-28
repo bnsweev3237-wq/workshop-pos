@@ -457,6 +457,8 @@ router.post('/bulk', requireManageItems, (req, res) => {
       for (const r of rows) update.run(Math.max(0, Math.round(r.price * (1 + pct / 100) * 100) / 100), now, r.id);
     } else if (b.action === 'inactive') {
       db.prepare(`UPDATE items SET inactive = ? WHERE id IN (${placeholders})`).run(b.inactive ? 1 : 0, ...ids);
+    } else if (b.action === 'hideOutOfStock') {
+      db.prepare(`UPDATE items SET hide_out_of_stock = ? WHERE id IN (${placeholders})`).run(b.hideOutOfStock ? 1 : 0, ...ids);
     } else if (b.action === 'category') {
       const category = String(b.category || '').trim();
       if (!category) fail('invalid_category');

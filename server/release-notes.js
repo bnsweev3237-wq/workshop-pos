@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.21.1',
+    date: '2026-12-28',
+    notes: [
+      'The Items tab\'s bulk-action toolbar can now turn "Hide when out of stock" on or off for every selected item at once, same as the existing bulk mark-inactive/active.',
+    ],
+  },
+  {
     version: '2.21.0',
     date: '2026-12-28',
     notes: [
