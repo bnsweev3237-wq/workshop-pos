@@ -5,7 +5,7 @@ const db = require('../db');
 const { requireAdmin, requireLogin, ROLES } = require('../middleware/auth');
 const { createUserRow } = require('../lib/users');
 const { isMultiTenant } = require('../mode');
-const { checkRoleSeatCap, hasFeature } = require('../lib/license');
+const { checkRoleSeatCap, hasFeature, isLicenseActive } = require('../lib/license');
 const { uid } = require('../lib/ids');
 const { sendPlatformMail } = require('../lib/platformMail');
 const { baseDomain } = require('../tenancy/resolveTenant');
@@ -76,10 +76,17 @@ router.get('/status', (req, res) => {
   // (requireFeature in consignment.js/sales.js/customOrders.js) — lets the UI show an upgrade
   // page instead of a tab that looks real but 403s on every call. Always true in single-tenant
   // mode (unconfigured licenses default-allow).
+  // licenseRequired: single-tenant only, and only once an operator has actually configured
+  // licensing (server/lib/license.js's requireLicenseForApi/isLicenseActive) — false for every
+  // install that's never touched it. Surfaced here (unlike hasSell/hasConsignment) because this
+  // route is one of the few left reachable while blocked, and every role needs to see it, not
+  // just an admin who can reach Settings → License.
+  const licenseRequired = !isMultiTenant && !isLicenseActive();
   res.json({
     needsSetup, loggedIn: !!me, me, supportSessionActive,
     isSupportSession: !!(req.session && req.session.isSupportSession), plan,
     hasConsignment: hasFeature('consignment'), hasSell: hasFeature('sell'), hasCustomOrders: hasFeature('customOrders'),
+    licenseRequired,
   });
 });
 

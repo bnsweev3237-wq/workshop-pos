@@ -247,7 +247,8 @@ $('loginSubmit').onclick = async () => {
       me = r.me;
     }
     if (me.mustChangePassword) { showForceChangeScreen(); return; }
-    updateAuthUI();
+    const status = await refreshAuthStatus();
+    if (status.licenseRequired) { closeLogin(); showLicenseRequiredScreen(status); return; }
     const dest = (pendingTab && (ROLE_TABS[me.role] || ['pos']).includes(pendingTab)) ? pendingTab : 'pos';
     closeLogin();
     await afterLogin();
@@ -4954,6 +4955,41 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('itemTa
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('variantPickModal').hidden) closeVariantPickModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('orderToConsignModal').hidden) closeOrderToConsignModal(); });
 
+// ---------- Single-tenant "Stand Alone" license gate ----------
+// Shown instead of the normal app shell when GET /api/auth/status (one of the few routes still
+// reachable while blocked) reports licenseRequired — see server/lib/license.js. Multi-tenant
+// mode and every install that's never configured licensing never sets this flag at all.
+function licenseStatusMessage(status) {
+  if (status === 'unlicensed') return 'No license key has been entered yet.';
+  if (status === 'unchecked') return 'That key hasn\u2019t been checked yet — try again in a moment.';
+  if (status === 'invalid_key') return 'That key isn\u2019t valid.';
+  if (status === 'suspended') return 'This license has been suspended.';
+  if (status === 'revoked') return 'This license has been revoked.';
+  return `Key saved, but not yet active (status: ${status}).`;
+}
+function showLicenseRequiredScreen(s) {
+  const isAdmin = !!(s.me && s.me.role === 'admin');
+  $('licenseRequiredAdminFields').hidden = !isAdmin;
+  $('licenseRequiredNonAdminNote').hidden = isAdmin;
+  $('licenseRequiredStatusLine').textContent = '';
+  $('licenseRequiredScreen').hidden = false;
+}
+$('licenseRequiredActivateBtn').onclick = async () => {
+  const key = $('licenseRequiredKeyInput').value.trim();
+  if (!key) return;
+  const btn = $('licenseRequiredActivateBtn');
+  btn.disabled = true;
+  $('licenseRequiredStatusLine').textContent = 'Checking\u2026';
+  try {
+    const status = await api('POST', '/api/license', { key });
+    if (status.status === 'active' && !status.degraded) { location.reload(); return; }
+    $('licenseRequiredStatusLine').textContent = licenseStatusMessage(status.status);
+  } catch (e) {
+    $('licenseRequiredStatusLine').textContent = e.message || 'Could not activate that key.';
+  }
+  btn.disabled = false;
+};
+
 // ---------- Boot ----------
 (async function boot() {
   addMaterial(); setItemType('made'); setMode('markup'); setTender('cash'); setTestMode(testMode);
@@ -4965,6 +5001,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('orderT
     $('app').hidden = false;
     if (s.needsSetup || !s.me) { openLogin('pos'); return; }
     if (s.me.mustChangePassword) { showForceChangeScreen(); return; }
+    if (s.licenseRequired) { showLicenseRequiredScreen(s); return; }
     closeLogin();
     await afterLogin();
     showTab('pos');

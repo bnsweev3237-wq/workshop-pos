@@ -1297,6 +1297,26 @@
   </div>
 </div>
 
+<!-- Single-tenant "Stand Alone" license gate (server/lib/license.js's requireLicenseForApi) —
+     only ever shown once an operator has configured LICENSE_SERVER_URL and this install has
+     no currently-active license; every install that's never touched licensing never sees this. -->
+<div class="login-screen" id="licenseRequiredScreen" hidden>
+  <div class="login-card">
+    <div class="login-craftium-banner"><img src="/img/craftium-logo.png" alt="Craftium"></div>
+    <h1>License required</h1>
+    <p class="hint">This installation needs a valid license key to continue.</p>
+    <div id="licenseRequiredAdminFields">
+      <label for="licenseRequiredKeyInput">License key</label>
+      <input id="licenseRequiredKeyInput" placeholder="CRFT-XXXX-XXXX-XXXX">
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn primary" id="licenseRequiredActivateBtn">Activate</button>
+      </div>
+      <div id="licenseRequiredStatusLine" class="hint" style="margin-top:8px"></div>
+    </div>
+    <p class="hint" id="licenseRequiredNonAdminNote" hidden>Ask an admin to enter a license key — they can do that from this same screen when they sign in.</p>
+  </div>
+</div>
+
 <div class="card packing-list-print" id="packingListCard" hidden>
   <div class="print-letterhead" id="packingLetterhead" hidden><img id="packingLetterheadLogo" alt="" hidden><div class="biz-name" id="packingLetterheadName"></div></div>
   <h2 id="packingListTitle"></h2>

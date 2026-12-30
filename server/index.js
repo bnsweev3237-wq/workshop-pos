@@ -96,6 +96,12 @@ function createSingleTenantApp(app) {
       maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days — this runs on trusted local/business hardware, not a public kiosk
     },
   }));
+  // The "Stand Alone" product gate (server/lib/license.js) — opt-in per deploy (only once an
+  // operator sets LICENSE_SERVER_URL), so an install that's never touched licensing, which is
+  // every desktop/VPS deploy's default, is completely unaffected. Placed after session (so
+  // /api/auth and /api/license, both exempt inside it, still see req.session) and before every
+  // tenant-scoped route below, /api/update included.
+  app.use(require('./lib/license').requireLicenseForApi);
 
   mountTenantScopedRoutes(app);
   app.use('/api/update', require('./routes/update'));

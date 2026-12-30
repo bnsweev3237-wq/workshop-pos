@@ -75,9 +75,11 @@ Working end to end, tested:
   Materials tabs for bulk spreadsheet edits. See "CSV import/export" below.
 - Email alerts (Settings, admin-only) — an SMTP config reused for any email this app sends,
   starting with an optional daily low-stock digest. See "Email alerts" below.
-- Licensing groundwork (Settings → License, admin-only) — an instance can optionally be given
-  a key and check in with a central license server. Inert with no key set, which is every
-  install's default today. See "Licensing (groundwork)" below.
+- Licensing (Settings → License, admin-only) — the "Stand Alone" product: an instance can be
+  given a key and checks in with a central license server. Opt-in per deploy (set
+  `LICENSE_SERVER_URL`) — unconfigured, which is every install's default today, the app runs
+  exactly as it always has. Once configured, a missing/invalid/expired license actually blocks
+  the app. See "Licensing — single-tenant mode only" below.
 - Item variants — user-defined dimensions (e.g. Color, Size) combined into every combination,
   each with its own stock and an optional price override. See "Item variants" below.
 - Settings → Inventory, admin-only — an "Allow stock to go negative" toggle (on by default) that
@@ -103,7 +105,10 @@ window with its own per-install database in the OS's standard app-data folder �
 Actions workflow that builds Windows/Mac/Linux installers automatically.
 
 Not yet built:
-- Docker packaging, licensing/update-subscription system
+- Docker packaging
+- A subscription/billing system for issuing and renewing Stand Alone license keys — today
+  that's CLI-only (`licensing/README.md`, `scripts/manage-license.js`); enforcement of a key
+  once issued is built (see "Licensing — single-tenant mode only" below)
 
 ## Why SQLite, not Postgres
 
@@ -747,18 +752,36 @@ by `npm install`. After a successful update the server exits on purpose — a pr
 the server just stops and needs to be started by hand. On the desktop app, or any install
 that isn't a git checkout, this section explains that and doesn't offer the button.
 
-## Licensing (groundwork) — single-tenant mode only
+## Licensing — single-tenant mode only ("Stand Alone")
 
 Settings → License (admin only) lets an instance be given a key and checks in once a day
 against a central license server the vendor runs — see `licensing/README.md` for that side.
-This is groundwork for a future tiered/licensed product, not a live feature: with no key
-entered (the default for every install today, including this one), the app runs exactly as it
-always has, fully unrestricted. Nothing is gated yet in this mode — no tiers have been decided
-for the desktop/VPS product — but the plumbing (phone-home, a 30-day offline grace period, and
-`hasFeature()`/`checkUsageCap()` helpers routes can opt into) is real and in place for when they
-are. **Hosted multi-tenant mode is different: plans and real usage caps are already live
-there** — see "Hosted multi-tenant mode" below, which is what repurposes this same
-`hasFeature()`/`checkUsageCap()` plumbing.
+
+**Opt-in per deploy, via one environment variable.** With no `LICENSE_SERVER_URL` configured
+(the default for every install today, including the desktop app and this one), the app runs
+exactly as it always has, fully unrestricted — nothing here ever activates on its own. Once an
+operator sets `LICENSE_SERVER_URL` (necessary to phone home at all), that install becomes a real
+"Stand Alone" product: `server/lib/license.js`'s `requireLicenseForApi` middleware (mounted in
+`server/index.js`'s `createSingleTenantApp()`) blocks every `/api/*` route — including
+self-update — unless the install has a currently valid, checked-in license (`isLicenseActive()`:
+status `active` and not past the 30-day offline grace period). Three prefixes stay reachable even
+while blocked, so there's always a way out: `/api/auth` (so an admin can still be created and can
+still sign in), `/api/license` (admin-only, so they can actually enter/check a key), and
+`/api/meta`. Static files and the app shell are never touched — the frontend shows its own
+"License required" screen (with a key-entry form for an admin) instead of a blank page, driven by
+a new `licenseRequired` flag on `GET /api/auth/status`.
+
+Tested in `server/lib/license.test.js`, which boots a real server with `LICENSE_SERVER_URL` set
+to an unreachable address — proving the gate itself (blocked with no/unconfirmed key, every
+exempt prefix still working, every role sees the block) without needing a real licensing
+service. `server/routes/singleTenant.regression.test.js` is the other half: it never sets that
+env var, proving every existing deploy stays completely unaffected.
+
+`hasFeature()`/`checkUsageCap()`/`checkRoleSeatCap()` are a separate, lower-stakes concern — individual
+feature flags/usage caps a license can carry, default-allow when unconfigured either way. No
+tiers have been decided for the desktop/VPS product itself yet. **Hosted multi-tenant mode is
+different: plans and real usage caps are already live there** — see "Hosted multi-tenant mode"
+below, which is what repurposes this same `hasFeature()`/`checkUsageCap()` plumbing.
 
 ## Hosted multi-tenant mode
 

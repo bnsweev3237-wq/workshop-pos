@@ -1,12 +1,13 @@
 const { getSetting, setSetting } = require('./settings');
 const { isMultiTenant } = require('../mode');
 
-// Groundwork for a future licensing/tiers system — see licensing/README.md for the server
-// side of this. Deliberately inert today: with no key (and/or no LICENSE_SERVER_URL)
-// configured, every check below resolves "allowed" exactly like the app behaved before any
-// of this existed. Nothing in the shipped app calls hasFeature()/checkUsageCap() yet — no
-// tiers have been decided — but the plumbing (phone-home, caching, grace period, the
-// middleware) is real and ready for routes to start using once they do.
+// Licensing for the self-hosted (desktop/VPS) "Stand Alone" product — see licensing/README.md
+// for the server side of this. Still inert for every install that's never set
+// LICENSE_SERVER_URL (the desktop app and every existing deploy, by default): with no key
+// and/or no server configured, every check below resolves "allowed" exactly like the app
+// behaved before any of this existed. Only once an operator deliberately configures
+// LICENSE_SERVER_URL (necessary to phone home at all) does isLicenseActive() below start
+// actually blocking anything — see server/index.js's createSingleTenantApp().
 //
 // This whole phone-home scheme is for SELF-HOSTED installs checking in with the vendor's own
 // licensing/ service (a separate thing the vendor runs, not shipped to customers). In
@@ -178,6 +179,34 @@ function requireFeature(flagName) {
   };
 }
 
+// Whether this install is currently allowed to run at all — a different, stricter question
+// than hasFeature()/checkUsageCap() above, which only ever gate individual features/caps and
+// default-allow when unconfigured. This is the "Stand Alone" product gate itself: opt-in per
+// deploy (only once LICENSE_SERVER_URL is set — see the file header), so an install that's
+// never touched this system is never affected, same as before this existed. Multi-tenant mode
+// has nothing to enforce here (a tenant's own status/plan already governs access).
+function isLicenseActive() {
+  if (isMultiTenant) return true;
+  if (!LICENSE_SERVER_URL) return true;
+  const s = getLicenseStatus();
+  return s.status === 'active' && !s.degraded;
+}
+
+// The actual gate — mounted once, early, in server/index.js's createSingleTenantApp(), ahead
+// of every tenant-scoped route. Three prefixes stay reachable even while blocked: /api/meta
+// (public, unauthenticated — never reaches here in practice since it's mounted even earlier,
+// but harmless to exempt too), /api/auth (so there's still a way to log in and see this),
+// and /api/license (so the one logged-in admin can actually enter/check a key to unblock
+// everything else — requireAdmin inside that router is still what gates who can use it).
+// Static files and the SPA shell are never touched (this only runs for /api/* requests) so the
+// frontend can always render its own "license required" screen instead of a blank page.
+function requireLicenseForApi(req, res, next) {
+  if (!req.path.startsWith('/api/')) return next();
+  if (req.path.startsWith('/api/meta') || req.path.startsWith('/api/auth') || req.path.startsWith('/api/license')) return next();
+  if (isLicenseActive()) return next();
+  res.status(403).json({ error: 'license_required', message: 'This installation needs a valid license key to continue — an admin can enter one in Settings → License.' });
+}
+
 // Runs once a day, same pattern as scheduleDailyBackups/scheduleDailyLowStockCheck — fires
 // shortly after boot, then every 24h. Always scheduled regardless of whether a key is set;
 // checkLicense() itself is the no-op when there's nothing to check.
@@ -193,4 +222,5 @@ function scheduleDailyLicenseCheck() {
 module.exports = {
   getLicenseKey, setLicenseKey, clearLicense, getLicenseStatus, checkLicense,
   hasFeature, checkUsageCap, checkRoleSeatCap, requireFeature, scheduleDailyLicenseCheck,
+  isLicenseActive, requireLicenseForApi,
 };
