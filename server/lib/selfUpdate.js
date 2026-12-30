@@ -12,6 +12,15 @@ const BRANCH = 'master';
 const GIT_OPTS = { cwd: REPO_ROOT, timeout: 60_000 };
 const NPM_OPTS = { cwd: REPO_ROOT, timeout: 5 * 60_000 };
 
+// Comma-separated pm2 process names to restart alongside this one once an update's been
+// pulled — for a deploy running more than one pm2-managed process off this same checkout (the
+// documented setup: a single-tenant instance and a separate multi-tenant one, sharing one git
+// checkout and one `npm install`). Unset by default: a single-process deploy needs nothing
+// here, and nothing changes for it. Only ever restarts OTHER named processes — never itself;
+// this process's own restart still goes through the existing self-exit-and-let-pm2-revive-it
+// path below, unchanged.
+const PM2_SIBLINGS = (process.env.CRAFTIUM_PM2_SIBLINGS || '').split(',').map((s) => s.trim()).filter(Boolean);
+
 function isGitCheckout() {
   return fs.existsSync(path.join(REPO_ROOT, '.git'));
 }
@@ -40,11 +49,12 @@ async function checkForUpdate() {
   return { available: commitsBehind > 0, commitsBehind, currentVersion: currentVersion(), latestVersion };
 }
 
-// Pulls the latest code and installs dependencies. Does NOT restart the process — the caller
-// (the /apply route) responds to the request first, then exits, relying on a process manager
-// (pm2 in the documented VPS setup) to bring it back up running the new code. Running this
-// under plain `node server/index.js` with no process manager will leave the server stopped
-// until it's started again by hand.
+// Pulls the latest code and installs dependencies, then restarts any configured sibling pm2
+// processes (CRAFTIUM_PM2_SIBLINGS) — but never this process itself. The caller (the /apply
+// route) responds to the request first, then exits, relying on a process manager (pm2 in the
+// documented VPS setup) to bring it back up running the new code. Running this under plain
+// `node server/index.js` with no process manager will leave the server stopped until it's
+// started again by hand.
 async function applyUpdate() {
   if (!isGitCheckout()) throw new Error('Not running from a git checkout — nothing to update.');
   // npm install (below, and on whatever update ran before this one) routinely rewrites
@@ -59,6 +69,21 @@ async function applyUpdate() {
   catch { await execFileAsync('git', ['checkout', '--', 'package-lock.json'], GIT_OPTS); }
   await execFileAsync('git', ['pull', REMOTE, BRANCH, '--ff-only', '--quiet'], GIT_OPTS);
   await execFileAsync('npm', ['install', '--omit=dev'], NPM_OPTS);
+  await restartSiblingProcesses();
 }
 
-module.exports = { isGitCheckout, currentVersion, checkForUpdate, applyUpdate };
+// Best-effort — a sibling that fails to restart (pm2 not on PATH, a typo'd name, pm2 itself
+// down) is logged and never fails the update itself: the code is already pulled and installed
+// regardless, and this process's own restart (the caller's process.exit, right after this)
+// still happens either way.
+async function restartSiblingProcesses() {
+  for (const name of PM2_SIBLINGS) {
+    try {
+      await execFileAsync('pm2', ['restart', name], { timeout: 30_000 });
+    } catch (err) {
+      console.error(`Self-update: couldn't restart sibling pm2 process "${name}":`, err.message);
+    }
+  }
+}
+
+module.exports = { isGitCheckout, currentVersion, checkForUpdate, applyUpdate, restartSiblingProcesses };

@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.23.1',
+    date: '2026-12-30',
+    notes: [
+      'Fixed: on a deploy running more than one pm2 process off the same checkout (e.g. a single-tenant instance alongside a separate multi-tenant one), applying a software update from one of them now also restarts the other, via a new CRAFTIUM_PM2_SIBLINGS setting — so an update actually takes effect everywhere instead of leaving the other process quietly running old code in memory until it\'s restarted some other way.',
+    ],
+  },
+  {
     version: '2.23.0',
     date: '2026-12-30',
     notes: [

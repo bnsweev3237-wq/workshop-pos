@@ -752,6 +752,19 @@ by `npm install`. After a successful update the server exits on purpose — a pr
 the server just stops and needs to be started by hand. On the desktop app, or any install
 that isn't a git checkout, this section explains that and doesn't offer the button.
 
+**Running more than one pm2 process off the same checkout** (e.g. a single-tenant instance and
+a separate multi-tenant one, both deployed from one shared git clone — the exact setup the
+original VPS deploy guide walks through) — set `CRAFTIUM_PM2_SIBLINGS` to a comma-separated list
+of the *other* pm2 process names to restart whenever an update is applied from either one, e.g.
+`CRAFTIUM_PM2_SIBLINGS=craftium-mt` on the single-tenant process's own env, and
+`CRAFTIUM_PM2_SIBLINGS=craftium` on the multi-tenant one's. Both share the same checkout and
+`node_modules`, so one `git pull`/`npm install` already updates the code both run from — this
+only adds the restart, so updating *either* one actually brings both up to date, instead of
+the other silently running stale code in memory until it happens to be restarted some other
+way. Unset by default; a single-process deploy needs nothing here and nothing changes for it.
+A sibling that fails to restart (a typo'd name, pm2 itself down) is logged but never fails the
+update itself — the code is already pulled and installed regardless.
+
 ## Licensing — single-tenant mode only ("Stand Alone")
 
 Settings → License (admin only) lets an instance be given a key and checks in once a day
