@@ -888,6 +888,20 @@ click Delete themselves; if that's ever not wanted, `server/tenancy/deletion.js`
 `listPendingDeletions()`/`deleteTenantPermanently()` are the two functions a cron-style job would
 call instead.
 
+**Trial lifecycle** (`server/tenancy/trialLifecycle.js`) — the opposite of the deletion queue
+above: fully automatic, no admin review, because a trial that never converts is low-stakes and
+high-volume (every signup is a `trial`, by far the most common thing to clean up). A daily sweep
+auto-suspends a still-unconverted `trial` tenant (`plan` still `'trial'`, `canceled_at` still
+null — the latter is what keeps this from double-counting a tenant that actually had a paid
+subscription and canceled, which is the deletion queue's job instead) 30 days after signup, then
+permanently deletes it the same way the queue above does 45 days after signup. The owner's email
+is then blocked from starting another trial for 2 years — enforced in
+`server/tenancy/provision.js` at signup, checked against the audit-log entry the sweep itself
+leaves behind (`tenant_deleted_trial_expired`), so it survives the tenant's own row having
+nothing else left to check against. Converting to a paid plan at any point clears the tenant out
+of this sweep entirely; an operator-created tenant (`scripts/tenant-admin.js create`) is exempt
+from the email block, same as it's already exempt from email verification.
+
 The "Open" button is the one deliberate exception to tenant isolation anywhere in this system:
 it mints a one-time, 5-minute, single-tenant-scoped link rather than ever touching a tenant's
 password. Consuming it on the wrong tenant's host is rejected outright, even though the token
@@ -914,7 +928,11 @@ node scripts/tenant-admin.js remove-staff <username>
 **Verification** — standalone adversarial test scripts cover this mode specifically:
 `server/routes/multitenant.isolation.test.js` (tenant data isolation under adversarial
 conditions — spoofed headers, cross-tenant cookie replay, a hand-tampered session row, 400
-concurrent requests with the connection pool forced to evict constantly), `server/routes/
+concurrent requests with the connection pool forced to evict constantly; also every plan tier's
+features and per-role seat caps including override-merging, and the trial lifecycle sweep —
+auto-disable, auto-delete, and the 2-year email block, including that converting to a paid plan
+exempts a tenant and that an operator-created one is exempt from the email block),
+`server/routes/
 platformAdmin.test.js` (the admin console, the impersonation mechanism — including that a token
 minted for one tenant is rejected outright on another tenant's host — and the deletion review
 queue, including that a tenant can't be deleted before its 30-day clock runs out even via a

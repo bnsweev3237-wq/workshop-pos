@@ -33,11 +33,29 @@ function isEligibleForDeletion(tenant, now = Date.now()) {
   return !!tenant && tenant.status !== 'deleted' && !!tenant.canceled_at && tenant.canceled_at <= now - DELETION_GRACE_MS;
 }
 
-// The one function that actually destroys a tenant's data. Re-checks eligibility itself —
-// never trusts a caller's own judgment that 30 days have passed — so even a route bug or a bad
-// tenant id can't turn this into "delete whichever tenant I was told to." Order matters: status
-// flips to 'deleted' (blocking every new request — see resolveTenant.js) before the connection
-// closes and the files go, so nothing can be mid-write when the directory disappears.
+// The actual file-removal mechanics — shared by this admin-confirmed flow and
+// server/tenancy/trialLifecycle.js's fully-automatic one, so the one dangerous bit of code
+// (closing the pooled connection, then rm -rf'ing a tenant's entire data directory) exists
+// exactly once. Does not touch tenants.status or the audit log — callers do that themselves
+// first/after, since each flow's eligibility check and audit action differ.
+function wipeTenantData(tenant) {
+  pool.closeTenant(tenant.id);
+  const dir = path.dirname(pool.dbPathFor(tenant.id));
+  try { fs.rmSync(dir, { recursive: true, force: true }); }
+  catch (err) {
+    // The row is already marked 'deleted' by the caller (so the tenant is unreachable either
+    // way) — log it rather than leave anyone thinking nothing happened, but don't throw over a
+    // filesystem error on what's already an inert tenant.
+    console.error(`Failed to remove data directory for deleted tenant ${tenant.slug} (${tenant.id}):`, err.message);
+  }
+}
+
+// The one function that actually destroys a tenant's data, for the admin-confirmed,
+// Stripe-cancellation-driven flow. Re-checks eligibility itself — never trusts a caller's own
+// judgment that 30 days have passed — so even a route bug or a bad tenant id can't turn this
+// into "delete whichever tenant I was told to." Order matters: status flips to 'deleted'
+// (blocking every new request — see resolveTenant.js) before the connection closes and the
+// files go, so nothing can be mid-write when the directory disappears.
 async function deleteTenantPermanently(tenantId, { actor } = {}) {
   const tenant = controlDb.getTenantById(tenantId);
   if (!tenant) throw new DeletionError('not_found', 'No tenant with that id.');
@@ -45,18 +63,10 @@ async function deleteTenantPermanently(tenantId, { actor } = {}) {
     throw new DeletionError('not_eligible', 'This tenant hasn\u2019t had a canceled subscription for 30 days yet \u2014 can\u2019t delete it.');
   }
   controlDb.updateTenantStatus(tenantId, 'deleted');
-  pool.closeTenant(tenantId);
-  const dir = path.dirname(pool.dbPathFor(tenantId));
-  try { fs.rmSync(dir, { recursive: true, force: true }); }
-  catch (err) {
-    // The row is already marked 'deleted' (so the tenant is unreachable either way) — log it
-    // rather than leave the caller thinking nothing happened, but don't crash the request over
-    // a filesystem error on what's already an inert tenant.
-    console.error(`Failed to remove data directory for deleted tenant ${tenant.slug} (${tenantId}):`, err.message);
-  }
+  wipeTenantData(tenant);
   controlDb.addAuditLog(tenantId, actor || null, 'tenant_deleted_permanently', {
     slug: tenant.slug, businessName: tenant.business_name, canceledAt: tenant.canceled_at,
   });
 }
 
-module.exports = { DELETION_GRACE_MS, DeletionError, listPendingDeletions, isEligibleForDeletion, deleteTenantPermanently };
+module.exports = { DELETION_GRACE_MS, DeletionError, listPendingDeletions, isEligibleForDeletion, deleteTenantPermanently, wipeTenantData };

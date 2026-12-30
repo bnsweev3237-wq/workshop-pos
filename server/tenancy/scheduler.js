@@ -8,6 +8,7 @@ const { listTenants } = require('../control/db');
 const pool = require('./pool');
 const { runBackup } = require('../lib/backup');
 const { checkLowStockAndEmail } = require('../lib/lowStockAlert');
+const { runTrialLifecycleSweep } = require('./trialLifecycle');
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
@@ -54,6 +55,12 @@ function scheduleMultiTenantJobs() {
     runLowStockForAllTenants().catch((err) => console.error('Scheduled multi-tenant low-stock run error:', err));
     setInterval(() => runLowStockForAllTenants().catch((err) => console.error('Scheduled multi-tenant low-stock run error:', err)), DAY_MS);
   }, 5 * 60 * 1000);
+  // Trial auto-disable/auto-delete (server/tenancy/trialLifecycle.js) — control-plane-only
+  // bookkeeping, not a per-tenant db job, so it doesn't go through forEachActiveTenant/pool.
+  setTimeout(function fireTrialLifecycle() {
+    runTrialLifecycleSweep().catch((err) => console.error('Scheduled trial lifecycle sweep error:', err));
+    setInterval(() => runTrialLifecycleSweep().catch((err) => console.error('Scheduled trial lifecycle sweep error:', err)), DAY_MS);
+  }, 8 * 60 * 1000);
 }
 
 module.exports = { forEachActiveTenant, runBackupsForAllTenants, runLowStockForAllTenants, scheduleMultiTenantJobs };

@@ -12,6 +12,7 @@ const pool = require('./pool');
 const controlDb = require('../control/db');
 const { isValidSlug, baseDomain } = require('./resolveTenant');
 const { isValidEmail, sendPlatformMail } = require('../lib/platformMail');
+const { emailBlockedFromNewTrial } = require('./trialLifecycle');
 
 const EMAIL_VERIFY_TTL_MS = 48 * 60 * 60 * 1000; // 48 hours — generous; a real customer may not check email right away
 
@@ -39,6 +40,12 @@ async function provisionTenant({ businessName, slug, ownerName, username, passwo
   if (!username) throw new ProvisionError('invalid_input', 'Username is required.');
   if (!password || password.length < 8) throw new ProvisionError('invalid_input', 'Password must be at least 8 characters.');
   if (!isValidEmail(email)) throw new ProvisionError('invalid_input', 'A valid email address is required.');
+  // Only the real signup path (every signup is a trial — see plan: 'trial' below) checks this;
+  // an operator-created tenant (skipVerification=true) is already vetted out of band, same as
+  // it already skips email verification.
+  if (!skipVerification && emailBlockedFromNewTrial(email)) {
+    throw new ProvisionError('trial_blocked', 'A trial with this email address didn\u2019t convert recently \u2014 it can\u2019t start another one yet.');
+  }
   assertSlugAvailable(slug);
 
   const tenantId = controlDb.newTenantId();

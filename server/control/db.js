@@ -130,6 +130,38 @@ function listTenantsPendingDeletion(cutoffMs) {
     ORDER BY canceled_at
   `).all(cutoffMs);
 }
+// Trial tenants that have never had a real subscription (canceled_at IS NULL distinguishes
+// this from a tenant that subscribed, canceled, and fell back to the trial plan — that one's
+// governed by listTenantsPendingDeletion above instead) and are old enough for
+// server/tenancy/trialLifecycle.js's automatic 30-day disable / 45-day delete.
+function listTrialTenantsForAutoDisable(cutoffCreatedAt) {
+  return getControlDb().prepare(`
+    SELECT * FROM tenants
+    WHERE plan = 'trial' AND status = 'active' AND canceled_at IS NULL AND created_at <= ?
+  `).all(cutoffCreatedAt);
+}
+function listTrialTenantsForAutoDelete(cutoffCreatedAt) {
+  return getControlDb().prepare(`
+    SELECT * FROM tenants
+    WHERE plan = 'trial' AND status != 'deleted' AND canceled_at IS NULL AND created_at <= ?
+  `).all(cutoffCreatedAt);
+}
+// The 2-year "no new trial with this email" block (server/tenancy/trialLifecycle.js) — keyed
+// off the audit_log entry the auto-delete sweep leaves behind, joined back to the (still-
+// surviving, just status='deleted') control-plane row for its owner_email, rather than a
+// separate table: the tenant row already outlives its own data directory being wiped, so
+// there's nowhere else this needs to live. A tenant that converted (or was deleted some other
+// way, e.g. the admin-reviewed cancellation queue) never gets this action logged, so it never
+// blocks a legitimate second signup.
+function hasRecentTrialExpiryBlock(email, cutoffAt) {
+  if (!email) return false;
+  const row = getControlDb().prepare(`
+    SELECT 1 FROM audit_log a JOIN tenants t ON t.id = a.tenant_id
+    WHERE a.action = 'tenant_deleted_trial_expired' AND a.at >= ? AND lower(t.owner_email) = lower(?)
+    LIMIT 1
+  `).get(cutoffAt, email);
+  return !!row;
+}
 function addAuditLog(tenantId, actor, action, detail) {
   getControlDb().prepare('INSERT INTO audit_log (id, tenant_id, actor, action, detail_json, at) VALUES (?, ?, ?, ?, ?, ?)')
     .run(uid(), tenantId, actor || null, action, detail ? JSON.stringify(detail) : null, Date.now());
@@ -193,6 +225,7 @@ module.exports = {
   setTenantEmailVerification, markTenantEmailVerified,
   getTenantByStripeCustomerId, setTenantStripeCustomer, updateTenantSubscription,
   setTenantCanceledAt, listTenantsPendingDeletion,
+  listTrialTenantsForAutoDisable, listTrialTenantsForAutoDelete, hasRecentTrialExpiryBlock,
   getPlatformSetting, setPlatformSetting,
   getPlatformUserByUsername, listPlatformUsers, deletePlatformUserRow,
   insertSupportSession, getSupportSession, markSupportSessionConsumed,

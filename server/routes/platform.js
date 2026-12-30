@@ -49,7 +49,7 @@ router.post('/signup', signupLimiter, async (req, res) => {
     res.json({ ok: true, slug: tenant.slug, loginUrl: `//${tenant.slug}.${baseDomain()}${port}/` });
   } catch (err) {
     if (err instanceof ProvisionError) {
-      const status = err.code === 'slug_taken' ? 409 : 400;
+      const status = err.code === 'slug_taken' ? 409 : err.code === 'trial_blocked' ? 403 : 400;
       return res.status(status).json({ error: err.code, message: err.message });
     }
     console.error('Signup failed:', err);

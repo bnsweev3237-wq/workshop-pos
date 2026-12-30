@@ -26,6 +26,7 @@ const { startServer } = require('../index');
 const pool = require('../tenancy/pool');
 const controlDb = require('../control/db');
 const { forEachActiveTenant, runBackupsForAllTenants, runLowStockForAllTenants } = require('../tenancy/scheduler');
+const { provisionTenant } = require('../tenancy/provision');
 
 let failures = 0;
 function assert(cond, msg) {
@@ -266,6 +267,63 @@ async function main() {
   assert(leadStillCappedUnderOverride.status === 403 && leadStillCappedUnderOverride.data.limit === 2, 'the manager-only override leaves cosigner\'s own lead cap untouched');
   controlDb.getControlDb().prepare('UPDATE tenants SET usage_caps_override_json = NULL WHERE slug = ?').run('gamma');
   controlDb.updateTenantPlan(gammaTenant.id, 'trial'); // restore gamma to its original plan for anything later in this file
+
+  // ===================================================================================
+  // Trial lifecycle automation (server/tenancy/trialLifecycle.js) — fully automatic, no
+  // admin review (unlike the Stripe-cancellation queue above): auto-disable at 30 days,
+  // auto-delete at 45, and a 2-year email block on the deleted one. Backdating created_at
+  // directly rather than waiting real days, same trick server/routes/billing.test.js uses
+  // for canceled_at.
+  // ===================================================================================
+  const trialLifecycle = require('../tenancy/trialLifecycle');
+  // Through provisionTenant() directly rather than the real /api/platform/signup HTTP route —
+  // same function the route calls either way, but this file's signupLimiter (10/15min, shared
+  // across the whole suite's many earlier signups above) only has room for one or two more real
+  // HTTP calls; those are spent below on actually proving the route-level 403 wiring.
+  await provisionTenant({ businessName: 'Epsilon Studio', slug: 'epsilon', ownerName: 'E', email: 'epsilon-owner@example.com', username: 'eve', password: 'epsilonpass123' });
+  const epsilonTenant = controlDb.getTenantBySlug('epsilon');
+  assert(!!epsilonTenant, 'epsilon tenant provisioned for the trial-lifecycle tests');
+
+  const sweepTooEarly = await trialLifecycle.runTrialLifecycleSweep();
+  const stillActive = controlDb.getTenantById(epsilonTenant.id);
+  assert(stillActive.status === 'active', 'a brand-new trial is untouched by the sweep');
+
+  controlDb.getControlDb().prepare('UPDATE tenants SET created_at = ? WHERE id = ?').run(Date.now() - 31 * 24 * 60 * 60 * 1000, epsilonTenant.id);
+  await trialLifecycle.runTrialLifecycleSweep();
+  const disabledAt31Days = controlDb.getTenantById(epsilonTenant.id);
+  assert(disabledAt31Days.status === 'suspended', 'a 31-day-old unconverted trial is auto-disabled');
+  const epsilonClient = new Client(port, 'epsilon.localhost');
+  const disabledLogin = await epsilonClient.post('/api/auth/login', { username: 'eve', password: 'epsilonpass123' });
+  assert(disabledLogin.status === 403, 'the disabled trial tenant is actually unreachable, not just flagged in the database');
+
+  controlDb.updateTenantPlan(epsilonTenant.id, 'basic'); // simulate converting to a paid plan
+  controlDb.updateTenantStatus(epsilonTenant.id, 'active'); // and an admin manually reactivating it
+  await trialLifecycle.runTrialLifecycleSweep();
+  const staysActiveOnceConverted = controlDb.getTenantById(epsilonTenant.id);
+  assert(staysActiveOnceConverted.status === 'active', 'once converted off the trial plan, the sweep leaves it alone even though it\'s well past 30 days old');
+  controlDb.updateTenantPlan(epsilonTenant.id, 'trial'); // revert — still unconverted, so the rest of this block can continue
+
+  controlDb.getControlDb().prepare('UPDATE tenants SET created_at = ? WHERE id = ?').run(Date.now() - 46 * 24 * 60 * 60 * 1000, epsilonTenant.id);
+  const dbPathBeforeTrialDelete = pool.dbPathFor(epsilonTenant.id);
+  assert(fs.existsSync(dbPathBeforeTrialDelete), 'epsilon\'s database file exists on disk before the 45-day auto-delete');
+  await trialLifecycle.runTrialLifecycleSweep();
+  const deletedAt46Days = controlDb.getTenantById(epsilonTenant.id);
+  assert(deletedAt46Days.status === 'deleted', 'a 46-day-old unconverted trial is auto-deleted, even though it was reactivated to \'active\' above (status alone never exempts it — only converting or canceled_at would)');
+  assert(!fs.existsSync(path.dirname(dbPathBeforeTrialDelete)), 'epsilon\'s entire data directory is actually gone from disk');
+
+  assert(trialLifecycle.emailBlockedFromNewTrial('epsilon-owner@example.com') === true, 'the same email is blocked from starting a new trial right after the auto-delete');
+  assert(trialLifecycle.emailBlockedFromNewTrial('EPSILON-OWNER@EXAMPLE.COM') === true, 'the email block is case-insensitive');
+  assert(trialLifecycle.emailBlockedFromNewTrial('someone-else@example.com') === false, 'an unrelated email is never blocked');
+  // The one real HTTP call spent on this: proves the route (server/routes/platform.js) wires
+  // ProvisionError('trial_blocked') to an actual 403, not just that the helper function works.
+  const blockedResignup = await platform.post('/api/platform/signup', { businessName: 'Epsilon Again', slug: 'epsilon2', ownerName: 'E', email: 'epsilon-owner@example.com', username: 'eve2', password: 'epsilonpass123' });
+  assert(blockedResignup.status === 403 && blockedResignup.data.error === 'trial_blocked', 'signing up again with the same email is refused at the real HTTP signup endpoint, not just the helper function');
+  let unrelatedSignupThrew = false;
+  try { await provisionTenant({ businessName: 'Zeta Co', slug: 'zeta', ownerName: 'Z', email: 'zeta-owner@example.com', username: 'zed', password: 'zetapass123' }); }
+  catch { unrelatedSignupThrew = true; }
+  assert(!unrelatedSignupThrew && !!controlDb.getTenantBySlug('zeta'), 'a signup with an unrelated email is completely unaffected by epsilon\'s block');
+  const operatorCreateIsExempt = await provisionTenant({ businessName: 'Operator-Created Epsilon', slug: 'epsilon-op', ownerName: 'E', email: 'epsilon-owner@example.com', username: 'eve3', password: 'epsilonpass123', skipVerification: true });
+  assert(operatorCreateIsExempt && operatorCreateIsExempt.slug === 'epsilon-op', 'an operator-created tenant (scripts/tenant-admin.js create) is exempt from the email block — already vetted out of band, same as it already skips email verification');
 
   // ===================================================================================
   // Login + basic session/mode guards
