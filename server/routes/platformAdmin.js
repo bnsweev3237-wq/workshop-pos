@@ -24,6 +24,17 @@ const { isEligibleForDeletion, deleteTenantPermanently, DeletionError } = requir
 
 const router = express.Router();
 
+const ROLES_FOR_SEATS = ['admin', 'manager', 'lead', 'cashier'];
+// A tenant's usage_caps_override_json can in principle hold other keys (e.g. a one-off
+// items/materials override, set directly in the control db today, no UI for that) — this only
+// ever reads/writes its staffAccountsByRole key, leaving anything else in there untouched.
+function seatOverridesFor(tenant) {
+  try {
+    const overrides = tenant.usage_caps_override_json ? JSON.parse(tenant.usage_caps_override_json) : null;
+    return (overrides && overrides.staffAccountsByRole) || null;
+  } catch { return null; }
+}
+
 router.use((req, res, next) => {
   if (!req.platformHost) return res.status(404).json({ error: 'not_found' });
   next();
@@ -101,6 +112,7 @@ router.get('/tenants', requirePlatformStaff, async (req, res) => {
       id: t.id, slug: t.slug, businessName: t.business_name, status: t.status, plan: t.plan,
       createdAt: t.created_at, dbBytes, backupBytes, photoBytes,
       canceledAt: t.canceled_at, eligibleForDeletion: isEligibleForDeletion(t),
+      seatOverrides: seatOverridesFor(t),
     };
   }));
   res.json(out);
@@ -140,6 +152,36 @@ router.post('/tenants/:id/plan', requirePlatformAdmin, (req, res) => {
   updateTenantPlan(tenant.id, plan);
   addAuditLog(tenant.id, req.platformUser.username, 'plan_changed', { plan });
   res.json({ ok: true, plan });
+});
+
+// Per-tenant seat overrides — the Cosigner "custom build plans" lever a customer who's bought
+// extra accounts needs (server/lib/plans.js's staffAccountsByRole). Admin-only, same split as
+// plan/status changes. A role left out of the request body (or sent empty) falls back to
+// whatever the plan's own default is — see resolveEntitlements() in server/lib/plans.js, which
+// merges this key-by-key rather than replacing the whole map, so overriding just one role here
+// never silently zeroes out the others. Not restricted to the cosigner plan at the API level
+// (the mechanism works for any plan), but the admin console only ever shows this editor for one.
+router.post('/tenants/:id/seats', requirePlatformAdmin, (req, res) => {
+  const tenant = getTenantById(req.params.id);
+  if (!tenant) return res.status(404).json({ error: 'not_found' });
+  const seats = {};
+  for (const role of ROLES_FOR_SEATS) {
+    const raw = (req.body || {})[role];
+    if (raw === undefined || raw === null || raw === '') continue;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0) {
+      return res.status(400).json({ error: 'invalid_input', message: `${role} seat count must be a non-negative whole number.` });
+    }
+    seats[role] = n;
+  }
+  let overrides = {};
+  try { overrides = tenant.usage_caps_override_json ? JSON.parse(tenant.usage_caps_override_json) : {}; } catch { overrides = {}; }
+  if (Object.keys(seats).length) overrides.staffAccountsByRole = seats;
+  else delete overrides.staffAccountsByRole;
+  const json = Object.keys(overrides).length ? JSON.stringify(overrides) : null;
+  getControlDb().prepare('UPDATE tenants SET usage_caps_override_json = ?, updated_at = ? WHERE id = ?').run(json, Date.now(), tenant.id);
+  addAuditLog(tenant.id, req.platformUser.username, 'seat_override_changed', { seats: Object.keys(seats).length ? seats : null });
+  res.json({ ok: true, seatOverrides: Object.keys(seats).length ? seats : null });
 });
 
 // Suspending/reactivating a tenant is an admin-only action, same split as plan changes —

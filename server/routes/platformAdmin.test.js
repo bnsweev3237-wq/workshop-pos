@@ -310,6 +310,46 @@ async function main() {
   const reactivateDeleted = await admin.post(`/api/platform/admin/tenants/${deltaTenant.id}/status`, { status: 'active' });
   assert(reactivateDeleted.status === 409 && reactivateDeleted.data.error === 'already_deleted', 'a permanently deleted tenant cannot be suspended/reactivated — there\'s no data left to toggle');
 
+  // ===================================================================================
+  // Per-tenant seat overrides (server/lib/plans.js's staffAccountsByRole) — the Cosigner
+  // "custom build plans" lever, admin-only.
+  // ===================================================================================
+  const epsilonCreate = await admin.post('/api/platform/admin/tenants', { businessName: 'Epsilon Studio', slug: 'epsilon', username: 'eve', password: 'epsilonpass123', email: 'eve@example.com' });
+  assert(epsilonCreate.status === 200, 'epsilon tenant created for the seat-override tests below');
+  const epsilonTenant = controlDb.getTenantBySlug('epsilon');
+  controlDb.updateTenantPlan(epsilonTenant.id, 'cosigner');
+
+  const noSeatsYet = (await admin.get('/api/platform/admin/tenants')).data.find((t) => t.slug === 'epsilon');
+  assert(noSeatsYet.seatOverrides === null, 'a fresh cosigner tenant has no seat override yet');
+
+  const supportSeatsAttempt = await support.post(`/api/platform/admin/tenants/${epsilonTenant.id}/seats`, { cashier: 10 });
+  assert(supportSeatsAttempt.status === 403, 'support cannot grant extra seats, even on a cosigner tenant');
+
+  const badSeats = await admin.post(`/api/platform/admin/tenants/${epsilonTenant.id}/seats`, { cashier: -1 });
+  assert(badSeats.status === 400 && badSeats.data.error === 'invalid_input', 'a negative seat count is rejected');
+  const badSeats2 = await admin.post(`/api/platform/admin/tenants/${epsilonTenant.id}/seats`, { cashier: 'lots' });
+  assert(badSeats2.status === 400 && badSeats2.data.error === 'invalid_input', 'a non-numeric seat count is rejected');
+
+  const setCashierOnly = await admin.post(`/api/platform/admin/tenants/${epsilonTenant.id}/seats`, { cashier: 12 });
+  assert(setCashierOnly.status === 200 && setCashierOnly.data.seatOverrides.cashier === 12, 'admin can grant extra cashier seats');
+  const afterCashierOverride = (await admin.get('/api/platform/admin/tenants')).data.find((t) => t.slug === 'epsilon');
+  assert(afterCashierOverride.seatOverrides.cashier === 12 && afterCashierOverride.seatOverrides.manager === undefined, 'setting only cashier leaves manager/admin/lead out of the override entirely (falls back to the plan default), not zeroed');
+  const epsilonClient = new Client(port, 'epsilon.localhost');
+  await epsilonClient.post('/api/auth/login', { username: 'eve', password: 'epsilonpass123' });
+  let cashierSeatsUsed = 0;
+  for (let i = 0; i < 6; i++) {
+    const r = await epsilonClient.post('/api/auth/users', { name: `C${i}`, username: `epsilon-csh${i}`, password: 'password123', role: 'cashier' });
+    if (r.status === 200) cashierSeatsUsed++;
+  }
+  assert(cashierSeatsUsed === 6, 'the overridden cashier cap of 12 comfortably allows 6 more cashier accounts, well past cosigner\'s own default of 5');
+
+  const clearOverride = await admin.post(`/api/platform/admin/tenants/${epsilonTenant.id}/seats`, {});
+  assert(clearOverride.status === 200 && clearOverride.data.seatOverrides === null, 'posting an empty body clears the override entirely');
+  const afterClear = (await admin.get('/api/platform/admin/tenants')).data.find((t) => t.slug === 'epsilon');
+  assert(afterClear.seatOverrides === null, 'the cleared override no longer shows up in the tenant list');
+  const cashierBackToDefault = await epsilonClient.post('/api/auth/users', { name: 'C7', username: 'epsilon-csh7', password: 'password123', role: 'cashier' });
+  assert(cashierBackToDefault.status === 403 && cashierBackToDefault.data.limit === 5, 'with the override cleared, cosigner\'s own default cashier cap of 5 applies again (6 already exist, well over it)');
+
   server.close();
 
   // ===================================================================================

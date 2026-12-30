@@ -79,6 +79,12 @@
       const planCell = (me.role === 'admin' && availablePlans.length)
         ? `<div class="plan-cell"><select class="plan-select">${availablePlans.map((p) => `<option value="${esc(p)}" ${p === t.plan ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select><button class="btn sm plan-apply">Set</button></div>`
         : esc(t.plan);
+      // Extra seats beyond a plan's own defaults — only meaningful (and only offered) on
+      // cosigner, the one tier the user wanted the ability to custom-build at. See
+      // server/lib/plans.js's staffAccountsByRole and the /tenants/:id/seats route.
+      const seatsBtn = (me.role === 'admin' && t.plan === 'cosigner')
+        ? `<button class="btn sm seats-edit" style="margin-top:6px">Seats${t.seatOverrides ? ': ' + ['admin', 'manager', 'lead', 'cashier'].map((r) => t.seatOverrides[r] ?? '–').join('/') : ''}</button>`
+        : '';
       const isSuspended = t.status === 'suspended';
       const isDeleted = t.status === 'deleted';
       const statusBtn = (me.role === 'admin' && !isDeleted)
@@ -94,7 +100,7 @@
         <td>${esc(t.slug)}</td>
         <td>${esc(t.businessName)}</td>
         <td><span class="status${isSuspended ? ' danger' : ''}">${esc(t.status)}</span></td>
-        <td>${planCell}</td>
+        <td>${planCell}${seatsBtn}</td>
         <td>${new Date(t.createdAt).toLocaleDateString()}</td>
         <td>${cancelCell}</td>
         <td class="disk-usage"><div class="total">${formatBytes(t.dbBytes)} db, ${formatBytes(t.backupBytes)} backups</div><div class="hint">${formatBytes(t.photoBytes)} photos, included in db</div></td>
@@ -124,6 +130,8 @@
       }
       const deleteBtnEl = tr.querySelector('.delete-tenant');
       if (deleteBtnEl) deleteBtnEl.onclick = () => deleteTenant(t, deleteBtnEl);
+      const seatsBtnEl = tr.querySelector('.seats-edit');
+      if (seatsBtnEl) seatsBtnEl.onclick = () => editSeats(t, seatsBtnEl);
       tb.appendChild(tr);
     }
     $('tenantsEmpty').hidden = tenants.length > 0;
@@ -143,6 +151,33 @@
       loadTenants();
     } catch (e) {
       alert(e.message || 'Could not delete that tenant.');
+      btn.disabled = false;
+    }
+  }
+
+  // One prompt, comma-separated, pre-filled with whatever's currently overridden (blank slot
+  // = use cosigner's own plan default for that role, not zero) — matches the rest of this
+  // console's native-dialog style rather than a custom form for something staff reach for
+  // rarely. server/lib/plans.js's cosigner defaults: 2 admin / 2 manager / 2 lead / 5 cashier.
+  async function editSeats(t, btn) {
+    const cur = t.seatOverrides || {};
+    const typed = prompt(
+      `Extra seats for "${t.businessName}" (cosigner plan defaults: 2 admin / 2 manager / 2 lead / 5 cashier).\n\nEnter as admin,manager,lead,cashier — leave a slot blank to use the plan default for that role:`,
+      ['admin', 'manager', 'lead', 'cashier'].map((r) => cur[r] ?? '').join(',')
+    );
+    if (typed === null) return;
+    const parts = typed.split(',').map((s) => s.trim());
+    if (parts.length !== 4) { alert('Enter exactly 4 comma-separated values (admin,manager,lead,cashier) — leave a slot blank to use the plan default.'); return; }
+    const [admin, manager, lead, cashier] = parts;
+    for (const v of parts) {
+      if (v !== '' && (!/^\d+$/.test(v))) { alert('Each value must be blank or a whole number.'); return; }
+    }
+    btn.disabled = true;
+    try {
+      await api('POST', `/api/platform/admin/tenants/${t.id}/seats`, { admin, manager, lead, cashier });
+      loadTenants();
+    } catch (e) {
+      alert(e.message || 'Could not update seats for that tenant.');
       btn.disabled = false;
     }
   }
