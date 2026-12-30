@@ -3,6 +3,7 @@ const db = require('../db');
 const { uid } = require('../lib/ids');
 const { requireManageItems, requireReports } = require('../middleware/auth');
 const { checkPrice } = require('../lib/priceFetch');
+const { checkUsageCap } = require('../lib/license');
 const { toCsv, parseCsvObjects } = require('../lib/csv');
 const { validatePhoto } = require('../lib/photos');
 
@@ -109,6 +110,17 @@ router.post('/', requireManageItems, (req, res) => {
   const sourceId = b.sourceId && db.prepare('SELECT 1 FROM sources WHERE id = ?').get(b.sourceId) ? b.sourceId : null;
   let photo;
   try { photo = validatePhoto(b.photo); } catch { return res.status(400).json({ error: 'invalid_photo' }); }
+  // Only a genuinely new material counts against the cap — same reasoning as items.js's own
+  // cap check: editing an existing one must keep working even once already over a since-
+  // lowered limit, and practice materials in test mode don't count toward it.
+  const isUpdate = !!(b.id && db.prepare('SELECT 1 FROM materials WHERE id = ?').get(b.id));
+  if (!isUpdate && !b.test) {
+    const materialCount = db.prepare('SELECT COUNT(*) AS n FROM materials WHERE test = 0').get().n;
+    const cap = checkUsageCap('materials', materialCount);
+    if (!cap.ok) {
+      return res.status(403).json({ error: 'usage_cap_reached', cap: 'materials', limit: cap.limit, message: `Your plan allows up to ${cap.limit} materials. Upgrade to add more.` });
+    }
+  }
   const row = {
     id: b.id || uid(),
     name: b.name || '',

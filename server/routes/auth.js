@@ -5,7 +5,7 @@ const db = require('../db');
 const { requireAdmin, requireLogin, ROLES } = require('../middleware/auth');
 const { createUserRow } = require('../lib/users');
 const { isMultiTenant } = require('../mode');
-const { checkUsageCap, hasFeature } = require('../lib/license');
+const { checkRoleSeatCap, hasFeature } = require('../lib/license');
 const { uid } = require('../lib/ids');
 const { sendPlatformMail } = require('../lib/platformMail');
 const { baseDomain } = require('../tenancy/resolveTenant');
@@ -72,10 +72,15 @@ router.get('/status', (req, res) => {
   // plan: null in single-tenant mode (no plan concept there) — req.tenant is already the full
   // control-plane row resolveTenant() looked up, so this is free, no extra query.
   const plan = isMultiTenant && req.tenant ? req.tenant.plan : null;
-  // hasConsignment: the same source of truth the API itself enforces (requireFeature in
-  // consignment.js) — lets the UI show an upgrade page instead of a tab that looks real but
-  // 403s on every call. Always true in single-tenant mode (unconfigured licenses default-allow).
-  res.json({ needsSetup, loggedIn: !!me, me, supportSessionActive, isSupportSession: !!(req.session && req.session.isSupportSession), plan, hasConsignment: hasFeature('consignment') });
+  // hasConsignment/hasSell/hasCustomOrders: the same source of truth the API itself enforces
+  // (requireFeature in consignment.js/sales.js/customOrders.js) — lets the UI show an upgrade
+  // page instead of a tab that looks real but 403s on every call. Always true in single-tenant
+  // mode (unconfigured licenses default-allow).
+  res.json({
+    needsSetup, loggedIn: !!me, me, supportSessionActive,
+    isSupportSession: !!(req.session && req.session.isSupportSession), plan,
+    hasConsignment: hasFeature('consignment'), hasSell: hasFeature('sell'), hasCustomOrders: hasFeature('customOrders'),
+  });
 });
 
 // Consumes a one-time link minted by a platform staff member (server/routes/platformAdmin.js's
@@ -245,13 +250,13 @@ router.post('/users', requireAdmin, (req, res) => {
   }
   const existing = db.prepare('SELECT 1 FROM users WHERE username = ?').get(username.trim());
   if (existing) return res.status(409).json({ error: 'username_taken' });
-  // Default-allow in single-tenant mode (no license configured there) — same as every other
-  // checkUsageCap call site, this only actually restricts anything once a multi-tenant plan
-  // sets a real limit.
-  const staffCount = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
-  const cap = checkUsageCap('staffAccounts', staffCount);
+  // Per-role, not a flat total — Pro/Cosigner each cap admin/manager/cashier seats
+  // separately (server/lib/plans.js's staffAccountsByRole). Default-allow in single-tenant
+  // mode (no license configured there), same as every other checkRoleSeatCap call site.
+  const roleCount = db.prepare('SELECT COUNT(*) AS n FROM users WHERE role = ?').get(role).n;
+  const cap = checkRoleSeatCap(role, roleCount);
   if (!cap.ok) {
-    return res.status(403).json({ error: 'usage_cap_reached', cap: 'staffAccounts', limit: cap.limit, message: `Your plan allows up to ${cap.limit} staff account${cap.limit === 1 ? '' : 's'}. Upgrade to add more.` });
+    return res.status(403).json({ error: 'usage_cap_reached', cap: 'staffAccountsByRole', role, limit: cap.limit, message: cap.limit ? `Your plan allows up to ${cap.limit} ${role} account${cap.limit === 1 ? '' : 's'}. Upgrade to add more.` : `Your plan doesn’t include ${role} accounts. Upgrade to add one.` });
   }
   // must_change_password: the admin picked this password, not the account's owner, so
   // they're forced to set their own the moment they first sign in with it.
@@ -281,6 +286,13 @@ router.post('/users/:id/role', requireAdmin, (req, res) => {
   if (target.role === 'admin' && role !== 'admin') {
     const adminCount = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").get().n;
     if (adminCount <= 1) return res.status(409).json({ error: 'last_admin', message: 'Can’t demote the last admin account.' });
+  }
+  if (role !== target.role) {
+    const roleCount = db.prepare('SELECT COUNT(*) AS n FROM users WHERE role = ?').get(role).n;
+    const cap = checkRoleSeatCap(role, roleCount);
+    if (!cap.ok) {
+      return res.status(403).json({ error: 'usage_cap_reached', cap: 'staffAccountsByRole', role, limit: cap.limit, message: cap.limit ? `Your plan allows up to ${cap.limit} ${role} account${cap.limit === 1 ? '' : 's'}. Upgrade to add more.` : `Your plan doesn’t include ${role} accounts. Upgrade to add one.` });
+    }
   }
   db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, req.params.id);
   res.json({ ok: true });

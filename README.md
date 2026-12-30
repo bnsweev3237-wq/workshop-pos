@@ -807,19 +807,34 @@ fallback: code that somehow runs with no resolved tenant throws rather than sile
 any default/shared connection. Self-update and database restore (both of which end the whole
 process in single-tenant mode) are platform-operator actions only here, never a tenant's.
 
-**Plans** — `trial`, `basic`, and `pro` (defined in `server/lib/plans.js`) gate both features
-(e.g. consignment tracking) and usage caps (staff accounts, catalog size) — a tenant over a cap
-gets a clear "upgrade to add more" message, never a silent failure. An operator can always
-assign a tenant's plan manually (the CLI below, or the admin console's per-tenant plan
-dropdown); once billing (below) is configured and a tenant has a real subscription, Stripe
-webhooks keep this same column in sync automatically — a manual override still works but can be
-overwritten by the next subscription event.
+**Plans** — `trial`, `basic`, `pro`, and `cosigner` (defined in `server/lib/plans.js`) gate both
+features (Sell, Custom Orders, Consignment) and usage caps (items, materials, and staff seats
+*per role*, not a flat total) — a tenant over a cap gets a clear "upgrade to add more" message,
+never a silent failure:
+
+| Plan | Features | Items / Materials | Admin / Manager / Lead / Cashier seats |
+|---|---|---|---|
+| `trial` | everything | unlimited | 1 / 0 / 0 / 0 |
+| `basic` | Materials + Items only (manual inventory, no Sell/Orders/Consignment) | 150 / 400 | 1 / 0 / 0 / 0 |
+| `pro` | everything except Consignment | unlimited | 1 / 1 / 0 / 2 |
+| `cosigner` | everything | unlimited | 2 / 2 / 2 / 5 |
+
+The `lead` role only exists on `cosigner` or above — trial/basic/pro can't create one at all
+(seat cap of 0). A tenant's `usage_caps_override_json`/`feature_flags_override_json` columns
+(set directly, or through the admin console's per-tenant seat editor on a `cosigner` tenant —
+see "Admin console" below) layer on top of a plan's defaults for a one-off grant, e.g. a
+Cosigner customer who's bought extra seats; `staffAccountsByRole` is merged key-by-key so an
+override of just `{ cashier: 7 }` doesn't wipe out the plan's own manager/lead numbers. An
+operator can always assign a tenant's plan manually (the CLI below, or the admin console's
+per-tenant plan dropdown); once billing (below) is configured and a tenant has a real
+subscription, Stripe webhooks keep this same column in sync automatically — a manual override
+still works but can be overwritten by the next subscription event.
 
 **Billing** — self-serve subscription payment via Stripe (`server/lib/billing.js`), groundwork
 that's completely inert with no `CRAFTIUM_STRIPE_SECRET_KEY` set: nothing in the app changes,
 and the "Billing" card simply doesn't appear in a tenant's Settings tab. Once configured
-(the four `CRAFTIUM_STRIPE_*` env vars above — a secret key, a webhook signing secret, and a
-Stripe Price id for each of the `basic`/`pro` plans), a tenant's own admin can start a
+(the env vars above — a secret key, a webhook signing secret, and a Stripe Price id for each
+purchasable plan), a tenant's own admin can start a
 subscription (Stripe Checkout — this server never sees card details) or manage an existing one
 (cancel, update a card, switch plans — the Stripe customer billing portal) straight from
 Settings. `POST /api/platform/stripe-webhook` is the one fixed, platform-wide endpoint a Stripe
@@ -888,7 +903,7 @@ node scripts/tenant-admin.js create <slug> <businessName> <username> <password> 
 node scripts/tenant-admin.js list [status]
 node scripts/tenant-admin.js suspend <slug>
 node scripts/tenant-admin.js activate <slug>
-node scripts/tenant-admin.js set-plan <slug> <trial|basic|pro>
+node scripts/tenant-admin.js set-plan <slug> <trial|basic|pro|cosigner>
 node scripts/tenant-admin.js reset-password <slug> <username> <newPassword>
 node scripts/tenant-admin.js migrate-all
 node scripts/tenant-admin.js create-staff <username> <password> <admin|support>

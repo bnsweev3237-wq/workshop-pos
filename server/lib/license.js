@@ -154,6 +154,23 @@ function checkUsageCap(capName, currentCount) {
   return { ok: currentCount < limit, limit };
 }
 
+// Same idea as checkUsageCap, but for a per-role seat count (server/lib/plans.js's
+// staffAccountsByRole) rather than a single flat number — a role missing from the map (or
+// capped at 0) can't be created at all on this plan, which a bare "limit == null means
+// unlimited" read of checkUsageCap would get backwards for an unlicensed/default-allow
+// install, so this stays a separate function instead of overloading that one.
+function checkRoleSeatCap(role, currentCountForRole) {
+  const s = getLicenseStatus();
+  if (!s.configured) return { ok: true, limit: null };
+  if (s.status === 'invalid_key' || s.status === 'suspended' || s.status === 'revoked' || s.degraded) {
+    return { ok: false, limit: 0, reason: 'license_restricted' };
+  }
+  const byRole = s.usageCaps.staffAccountsByRole;
+  if (byRole == null) return { ok: true, limit: null };
+  const limit = byRole[role] || 0;
+  return { ok: currentCountForRole < limit, limit };
+}
+
 function requireFeature(flagName) {
   return (req, res, next) => {
     if (hasFeature(flagName)) return next();
@@ -175,5 +192,5 @@ function scheduleDailyLicenseCheck() {
 
 module.exports = {
   getLicenseKey, setLicenseKey, clearLicense, getLicenseStatus, checkLicense,
-  hasFeature, checkUsageCap, requireFeature, scheduleDailyLicenseCheck,
+  hasFeature, checkUsageCap, checkRoleSeatCap, requireFeature, scheduleDailyLicenseCheck,
 };

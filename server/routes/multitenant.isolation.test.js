@@ -182,14 +182,15 @@ async function main() {
 
   // ===================================================================================
   // Plan usage caps — gamma stays on its default 'trial' plan for this, so alpha/beta's
-  // later upgrade to 'pro' (for the heavy seeding/concurrency sections below) doesn't mask it.
+  // later upgrade to 'cosigner' (for the heavy seeding/concurrency sections below) doesn't mask it.
   // ===================================================================================
   const gamma = new Client(port, 'gamma.localhost');
   const gammaLogin = await gamma.post('/api/auth/login', { username: 'gia', password: 'gammapass123' });
   assert(gammaLogin.status === 200, 'gamma owner logs in');
-  // trial's staffAccounts cap is 1 — gia's own admin account (created at signup) already uses it.
+  // trial's staffAccountsByRole has cashier capped at 0 — only the one admin account created
+  // at signup is allowed on this plan at all (server/lib/plans.js).
   const secondStaff = await gamma.post('/api/auth/users', { name: 'Helper', username: 'gamma-helper', password: 'password123', role: 'cashier' });
-  assert(secondStaff.status === 403 && secondStaff.data.error === 'usage_cap_reached' && secondStaff.data.cap === 'staffAccounts', 'trial plan\'s 1-staff-account cap blocks a second account');
+  assert(secondStaff.status === 403 && secondStaff.data.error === 'usage_cap_reached' && secondStaff.data.cap === 'staffAccountsByRole' && secondStaff.data.role === 'cashier' && secondStaff.data.limit === 0, 'trial plan blocks creating a cashier account (not included on this plan at all)');
   // Tighten gamma's item cap via a per-tenant override (the same mechanism a one-off grant
   // would use) to exercise the cap without creating 100 real items.
   controlDb.getControlDb().prepare('UPDATE tenants SET usage_caps_override_json = ? WHERE slug = ?').run(JSON.stringify({ items: 1 }), 'gamma');
@@ -200,6 +201,71 @@ async function main() {
   const updateExisting = await gamma.post('/api/items', { id: firstItem.data.id, name: 'GAMMA-ITEM-one-renamed', price: 5, cost: 2, stock: 1 });
   assert(updateExisting.status === 200, 'editing the existing item (not creating a new one) is unaffected by the cap');
   controlDb.getControlDb().prepare('UPDATE tenants SET usage_caps_override_json = NULL WHERE slug = ?').run('gamma');
+
+  // ===================================================================================
+  // Tier content — server/lib/plans.js's trial/basic/pro/cosigner, exercised through gamma
+  // (still the one tenant dedicated to plan-cap testing in this file).
+  // ===================================================================================
+  const gammaTenant = controlDb.getTenantBySlug('gamma');
+
+  controlDb.updateTenantPlan(gammaTenant.id, 'basic');
+  const basicSell = await gamma.post('/api/sales', { test: false, tender: 'cash', taxIncluded: false, lines: [{ name: 'X', price: 1, qty: 1, taxRate: 0 }] });
+  assert(basicSell.status === 403 && basicSell.data.error === 'feature_not_licensed' && basicSell.data.feature === 'sell', 'basic plan blocks recording a sale — inventory tracker only');
+  const basicOrders = await gamma.get('/api/custom-orders');
+  assert(basicOrders.status === 403 && basicOrders.data.feature === 'customOrders', 'basic plan blocks custom orders');
+  const basicConsignment = await gamma.get('/api/consignment/partners');
+  assert(basicConsignment.status === 403 && basicConsignment.data.feature === 'consignment', 'basic plan blocks consignment');
+  controlDb.getControlDb().prepare('UPDATE tenants SET usage_caps_override_json = ? WHERE slug = ?').run(JSON.stringify({ materials: 1 }), 'gamma');
+  const firstMaterial = await gamma.post('/api/materials', { name: 'GAMMA-MAT-one', price: 1, yield: 1, stock: 10 });
+  assert(firstMaterial.status === 200, 'the first material is under basic\'s (overridden) cap of 1 and succeeds');
+  const secondMaterial = await gamma.post('/api/materials', { name: 'GAMMA-MAT-two', price: 1, yield: 1, stock: 10 });
+  assert(secondMaterial.status === 403 && secondMaterial.data.error === 'usage_cap_reached' && secondMaterial.data.cap === 'materials', 'a second material is over the overridden cap and is rejected');
+  controlDb.getControlDb().prepare('UPDATE tenants SET usage_caps_override_json = NULL WHERE slug = ?').run('gamma');
+  const basicManager = await gamma.post('/api/auth/users', { name: 'M', username: 'gamma-mgr', password: 'password123', role: 'manager' });
+  assert(basicManager.status === 403 && basicManager.data.role === 'manager' && basicManager.data.limit === 0, 'basic plan allows no manager accounts at all');
+
+  controlDb.updateTenantPlan(gammaTenant.id, 'pro');
+  const proSell = await gamma.post('/api/sales', { test: false, tender: 'cash', taxIncluded: false, lines: [{ name: 'X', price: 1, qty: 1, taxRate: 0 }] });
+  assert(proSell.status === 200, 'pro plan allows recording a sale');
+  const proConsignment = await gamma.get('/api/consignment/partners');
+  assert(proConsignment.status === 403 && proConsignment.data.feature === 'consignment', 'pro plan is "everything except consignment" — still blocked here');
+  const proManager = await gamma.post('/api/auth/users', { name: 'M', username: 'gamma-mgr', password: 'password123', role: 'manager' });
+  assert(proManager.status === 200, 'pro plan allows its first manager account (cap: 1)');
+  const proSecondManager = await gamma.post('/api/auth/users', { name: 'M2', username: 'gamma-mgr2', password: 'password123', role: 'manager' });
+  assert(proSecondManager.status === 403 && proSecondManager.data.role === 'manager' && proSecondManager.data.limit === 1, 'pro plan blocks a second manager account — cap is 1, not a flat total');
+  const proCashier1 = await gamma.post('/api/auth/users', { name: 'C1', username: 'gamma-csh1', password: 'password123', role: 'cashier' });
+  const proCashier2 = await gamma.post('/api/auth/users', { name: 'C2', username: 'gamma-csh2', password: 'password123', role: 'cashier' });
+  assert(proCashier1.status === 200 && proCashier2.status === 200, 'pro plan allows its full cashier cap of 2, independent of the manager cap already used above');
+  const proCashier3 = await gamma.post('/api/auth/users', { name: 'C3', username: 'gamma-csh3', password: 'password123', role: 'cashier' });
+  assert(proCashier3.status === 403 && proCashier3.data.role === 'cashier' && proCashier3.data.limit === 2, 'pro plan blocks a 3rd cashier account');
+  const proLead = await gamma.post('/api/auth/users', { name: 'L', username: 'gamma-lead', password: 'password123', role: 'lead' });
+  assert(proLead.status === 403 && proLead.data.role === 'lead' && proLead.data.limit === 0, 'pro plan allows no lead accounts — lead only exists on cosigner or above');
+  // Clean up the extra accounts created above so the cosigner block below starts from a
+  // known, simple count (just gia's own admin) instead of compounding across plan stages.
+  await pool.withTenant(gammaTenant.id, () => {
+    require('../db').prepare("DELETE FROM users WHERE role != 'admin'").run();
+  });
+
+  controlDb.updateTenantPlan(gammaTenant.id, 'cosigner');
+  const cosignerConsignment = await gamma.get('/api/consignment/partners');
+  assert(cosignerConsignment.status === 200, 'cosigner plan includes consignment');
+  const cosignerLead1 = await gamma.post('/api/auth/users', { name: 'L1', username: 'gamma-lead1', password: 'password123', role: 'lead' });
+  const cosignerLead2 = await gamma.post('/api/auth/users', { name: 'L2', username: 'gamma-lead2', password: 'password123', role: 'lead' });
+  assert(cosignerLead1.status === 200 && cosignerLead2.status === 200, 'cosigner plan allows its lead cap of 2');
+  const cosignerLead3 = await gamma.post('/api/auth/users', { name: 'L3', username: 'gamma-lead3', password: 'password123', role: 'lead' });
+  assert(cosignerLead3.status === 403 && cosignerLead3.data.role === 'lead' && cosignerLead3.data.limit === 2, 'cosigner plan blocks a 3rd lead account');
+  const cosignerManager = await gamma.post('/api/auth/users', { name: 'M', username: 'gamma-mgr-cs', password: 'password123', role: 'manager' });
+  assert(cosignerManager.status === 200, 'cosigner plan allows a manager account (cap: 2, none used yet after cleanup)');
+  // A per-tenant seat override (the "custom build plans" mechanism — see the admin console's
+  // seat editor) layers on top of the plan default rather than replacing the whole map: raising
+  // only the manager cap leaves cosigner's own lead cap (2, already fully used above) untouched.
+  controlDb.getControlDb().prepare('UPDATE tenants SET usage_caps_override_json = ? WHERE slug = ?').run(JSON.stringify({ staffAccountsByRole: { manager: 3 } }), 'gamma');
+  const overriddenSecondManager = await gamma.post('/api/auth/users', { name: 'M2', username: 'gamma-mgr-cs2', password: 'password123', role: 'manager' });
+  assert(overriddenSecondManager.status === 200, 'a manager-only override (cap raised to 3) lets a second manager account through');
+  const leadStillCappedUnderOverride = await gamma.post('/api/auth/users', { name: 'L4', username: 'gamma-lead4', password: 'password123', role: 'lead' });
+  assert(leadStillCappedUnderOverride.status === 403 && leadStillCappedUnderOverride.data.limit === 2, 'the manager-only override leaves cosigner\'s own lead cap untouched');
+  controlDb.getControlDb().prepare('UPDATE tenants SET usage_caps_override_json = NULL WHERE slug = ?').run('gamma');
+  controlDb.updateTenantPlan(gammaTenant.id, 'trial'); // restore gamma to its original plan for anything later in this file
 
   // ===================================================================================
   // Login + basic session/mode guards
@@ -213,11 +279,13 @@ async function main() {
   assert(betaLogin.status === 200, 'beta owner logs in on beta.localhost');
 
   // Everything below is about isolation and correctness under load, not plan-limit enforcement
-  // (covered separately) — upgrade both to the uncapped 'pro' plan so the heavy seeding and
-  // 400-request concurrency stress run aren't themselves throttled by server/lib/plans.js's
-  // trial-plan staffAccounts/items caps.
-  controlDb.updateTenantPlan(controlDb.getTenantBySlug('alpha').id, 'pro');
-  controlDb.updateTenantPlan(controlDb.getTenantBySlug('beta').id, 'pro');
+  // (covered separately) — upgrade both to 'cosigner' (unlimited items/materials, every
+  // feature flag on including consignment, which the per-tenant seeding loop below exercises)
+  // so the heavy seeding and 400-request concurrency stress run aren't themselves throttled by
+  // server/lib/plans.js's trial-plan item cap. Each client below only ever creates the one
+  // cashier account cosigner's staffAccountsByRole (cashier: 5) comfortably allows.
+  controlDb.updateTenantPlan(controlDb.getTenantBySlug('alpha').id, 'cosigner');
+  controlDb.updateTenantPlan(controlDb.getTenantBySlug('beta').id, 'cosigner');
 
   const platformSetup = await platform.post('/api/auth/setup', { name: 'X', username: 'x', password: 'password123' });
   assert(platformSetup.status === 404, '/api/auth/setup 404s on the platform host (no per-tenant first-run in multi-tenant mode)');
@@ -244,8 +312,8 @@ async function main() {
   const alphaBilling = await alpha.get('/api/billing/status');
   assert(alphaBilling.status === 200 && alphaBilling.data.plan === 'basic', 'alpha’s own billing status reflects alpha’s own plan');
   const betaBilling = await beta.get('/api/billing/status');
-  assert(betaBilling.status === 200 && betaBilling.data.plan === 'pro', 'beta’s billing status is completely unaffected by alpha’s plan change — no cross-tenant leakage');
-  controlDb.updateTenantPlan(controlDb.getTenantBySlug('alpha').id, 'pro'); // restore for the rest of this file
+  assert(betaBilling.status === 200 && betaBilling.data.plan === 'cosigner', 'beta’s billing status is completely unaffected by alpha’s plan change — no cross-tenant leakage');
+  controlDb.updateTenantPlan(controlDb.getTenantBySlug('alpha').id, 'cosigner'); // restore for the rest of this file
   TESTED_PREFIXES.add('/api/billing');
 
   const updateRoute = await alpha.get('/api/update/check');
@@ -514,14 +582,14 @@ async function main() {
   // ===================================================================================
   // Plan gating — flip a tenant's plan, confirm requireFeature reflects it immediately
   // ===================================================================================
-  const consignmentAsTrialOrPro = await alpha.get('/api/consignment/partners');
-  assert(consignmentAsTrialOrPro.status === 200, 'alpha (pro plan, upgraded above) can reach consignment');
-  controlDb.updateTenantPlan(alphaTenant.id, 'basic');
-  const consignmentAsBasic = await alpha.get('/api/consignment/partners');
-  assert(consignmentAsBasic.status === 403, 'downgrading alpha to the basic plan immediately 403s consignment, same request cycle, no re-login');
+  const consignmentAsCosigner = await alpha.get('/api/consignment/partners');
+  assert(consignmentAsCosigner.status === 200, 'alpha (cosigner plan, upgraded above) can reach consignment');
   controlDb.updateTenantPlan(alphaTenant.id, 'pro');
   const consignmentAsPro = await alpha.get('/api/consignment/partners');
-  assert(consignmentAsPro.status === 200, 'upgrading alpha to pro immediately restores consignment access');
+  assert(consignmentAsPro.status === 403, 'downgrading alpha to pro immediately 403s consignment (pro excludes it), same request cycle, no re-login');
+  controlDb.updateTenantPlan(alphaTenant.id, 'cosigner');
+  const consignmentAsCosignerAgain = await alpha.get('/api/consignment/partners');
+  assert(consignmentAsCosignerAgain.status === 200, 'upgrading alpha back to cosigner immediately restores consignment access');
 
   // ===================================================================================
   // Fail-closed: db access outside any tenant context must throw, never fall back

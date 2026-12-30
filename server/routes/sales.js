@@ -6,8 +6,16 @@ const { requireReports, requireLogin } = require('../middleware/auth');
 const { getBool, getSetting } = require('../lib/settings');
 const { sendMail } = require('../lib/mail');
 const { variantLabel } = require('../lib/variants');
+const { requireFeature } = require('../lib/license');
 
 const router = express.Router();
+// Basic plan is an inventory tracker, not a POS — see server/lib/plans.js. Gated at the
+// router level, same as consignment.js (auth before the feature check, same order, so an
+// unauthenticated request still 401s rather than leaking plan info first), so every endpoint
+// here (recording a sale, viewing past ones, voids/returns) is covered, not just the obvious
+// "ring up a sale" one. Every individual route's own requireLogin/requireReports below is a
+// same-or-stricter superset of this, so adding requireLogin here changes nothing for them.
+router.use(requireLogin, requireFeature('sell'));
 
 function num(v) { const n = Number(v); return isFinite(n) ? n : 0; }
 

@@ -112,6 +112,7 @@ let forceChangePassword = false;
 let pendingTab = null;
 let currentTab = 'pos';
 let hasConsignment = true; // overwritten by refreshAuthStatus; defaults open so a slow/offline load never looks broken
+let hasSell = true, hasCustomOrders = true; // same reasoning as hasConsignment above
 let canManageItems = false; // overwritten by updateAuthUI() — admin/manager only, gates the same stock-mutating actions server-side (requireManageItems) requires
 
 function onUnauthorized() {
@@ -125,6 +126,8 @@ async function refreshAuthStatus() {
   needsSetup = s.needsSetup;
   me = s.me;
   hasConsignment = s.hasConsignment !== false;
+  hasSell = s.hasSell !== false;
+  hasCustomOrders = s.hasCustomOrders !== false;
   if (me) Offline.saveSnapshot('me', me);
   updateAuthUI();
   updateSupportSessionBanner(s);
@@ -302,6 +305,7 @@ function showTab(t) {
   if (t === 'calc') calc();
   if (t === 'lib') loadMaterials();
   if (t === 'items') loadItems();
+  if (t === 'pos') { $('posUpgradePanel').hidden = hasSell; $('posContent').hidden = !hasSell; }
   if (t === 'orders') loadCustomOrders();
   if (t === 'consignment') loadConsignment();
   if (t === 'reports') renderReports();
@@ -1210,6 +1214,15 @@ function refreshItemNameList() {
   $('itemNameList').innerHTML = [...new Set(items.filter(it => !it.inactive).map(it => it.name).filter(Boolean))].map(n => `<option value="${esc(n)}">`).join('');
 }
 async function loadCustomOrders() {
+  // Same gating pattern as loadConsignment() below — upgrade panel in place of a tab that
+  // would otherwise look real but 403 on every call.
+  if (!hasCustomOrders) {
+    $('ordersUpgradePanel').hidden = false;
+    $('ordersContent').hidden = true;
+    return;
+  }
+  $('ordersUpgradePanel').hidden = true;
+  $('ordersContent').hidden = false;
   // Needed for the item-add picker below — loaded here too, not just on Items tab visits,
   // since a lead account can reach Custom Orders but never the Items tab at all.
   await loadItems().catch(() => {});

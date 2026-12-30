@@ -364,6 +364,12 @@
 
   <!-- ===== Custom Orders ===== -->
   <section id="tab-orders" hidden>
+    <div class="card" id="ordersUpgradePanel" hidden>
+      <h2>Custom Orders</h2>
+      <div class="help">Track made-to-order or custom pieces from request to pickup, with shipping details and a printable packing list/purchase order.</div>
+      <p class="hint">This feature isn't included on your current plan. Reach out when you're ready to upgrade and unlock it.</p>
+    </div>
+    <div id="ordersContent">
     <div class="card">
       <h2>Custom Orders</h2>
       <div class="help">Track made-to-order or custom pieces from request to pickup — separate from your regular catalog and event inventory. Ringing up the sale when it's picked up still happens on the Sell page as usual. Once an order's status is "Picked up"/"Shipped," it's tucked out of this list — check "Show completed" (or filter by that status) to still review it.</div>
@@ -442,10 +448,17 @@
         <button class="btn sm" id="orderCancel" hidden>Cancel edit</button>
       </div>
     </div>
+    </div>
   </section>
 
   <!-- ===== Point of sale (public — no login required) ===== -->
   <section id="tab-pos">
+    <div class="card" id="posUpgradePanel" hidden>
+      <h2>Sell</h2>
+      <div class="help">Ring up sales, run a checkout, and track an event's break-even progress — the full point-of-sale screen.</div>
+      <p class="hint">This feature isn't included on your current plan. Reach out when you're ready to upgrade and unlock it.</p>
+    </div>
+    <div id="posContent">
     <div class="test-row" id="testOffRow">
       <button class="event-link" id="testModeOnLink" style="margin-bottom:16px">🧪 Enter test / training mode</button>
       <button class="event-link" id="purgeTestOffLink" hidden style="margin-bottom:16px">Purge leftover test data</button>
@@ -669,6 +682,7 @@
       <span id="mobileCartTotal">$0.00</span>
       <span class="chev">▲</span>
     </button>
+    </div>
   </section>
 
   <!-- ===== Consignment ===== -->

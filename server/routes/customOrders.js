@@ -3,11 +3,12 @@ const db = require('../db');
 const { uid } = require('../lib/ids');
 const { requireEventManage } = require('../middleware/auth');
 const { variantLabel } = require('../lib/variants');
+const { requireFeature } = require('../lib/license');
 
 const router = express.Router();
 // Same roles as event management (admin/manager/lead) — a cashier rings up the pickup sale
 // on the Sell page as usual, but doesn't manage the order queue itself.
-router.use(requireEventManage);
+router.use(requireEventManage, requireFeature('customOrders'));
 
 const toPublicOrderItem = (r) => ({ id: r.id, itemId: r.item_id, variantId: r.variant_id, itemName: r.item_name, price: r.price, qty: r.qty });
 
