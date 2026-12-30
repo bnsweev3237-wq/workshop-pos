@@ -39,6 +39,7 @@ function migrate(cdb) {
   ensureColumn('tenants', 'stripe_customer_id', 'TEXT');
   ensureColumn('tenants', 'stripe_subscription_id', 'TEXT');
   ensureColumn('tenants', 'stripe_subscription_status', 'TEXT');
+  ensureColumn('tenants', 'canceled_at', 'INTEGER');
 }
 
 function newTenantId() {
@@ -106,9 +107,28 @@ function setTenantStripeCustomer(id, customerId) {
 // whatever billing.js resolved the current price to (falling back to the tenant's existing
 // plan when the subscription doesn't map to a known one, e.g. mid-downgrade-grace), status is
 // Stripe's own subscription status string, stored as-is for display.
-function updateTenantSubscription(id, { subscriptionId, status, plan }) {
-  getControlDb().prepare('UPDATE tenants SET stripe_subscription_id = ?, stripe_subscription_status = ?, plan = ?, updated_at = ? WHERE id = ?')
-    .run(subscriptionId, status, plan, Date.now(), id);
+// canceledAt follows whatever server/lib/billing.js#applyWebhookEvent worked out: a timestamp
+// the moment a subscription first goes canceled-like, null the moment it's back in good
+// standing, or left as the tenant's existing value in between (still canceled, or never was).
+function updateTenantSubscription(id, { subscriptionId, status, plan, canceledAt }) {
+  getControlDb().prepare('UPDATE tenants SET stripe_subscription_id = ?, stripe_subscription_status = ?, plan = ?, canceled_at = ?, updated_at = ? WHERE id = ?')
+    .run(subscriptionId, status, plan, canceledAt, Date.now(), id);
+}
+// Testing/support convenience, and used by server/routes/billing.test.js to simulate a
+// cancellation that happened 30+ days ago without actually waiting — real traffic only ever
+// reaches this indirectly, through updateTenantSubscription above.
+function setTenantCanceledAt(id, canceledAt) {
+  getControlDb().prepare('UPDATE tenants SET canceled_at = ?, updated_at = ? WHERE id = ?').run(canceledAt, Date.now(), id);
+}
+// Tenants whose Stripe subscription has been canceled-like since before cutoffMs — the
+// server/tenancy/deletion.js review queue. Excludes anything already deleted so a tenant
+// doesn't linger in the list forever after being cleaned up.
+function listTenantsPendingDeletion(cutoffMs) {
+  return getControlDb().prepare(`
+    SELECT * FROM tenants
+    WHERE canceled_at IS NOT NULL AND canceled_at <= ? AND status != 'deleted'
+    ORDER BY canceled_at
+  `).all(cutoffMs);
 }
 function addAuditLog(tenantId, actor, action, detail) {
   getControlDb().prepare('INSERT INTO audit_log (id, tenant_id, actor, action, detail_json, at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -172,6 +192,7 @@ module.exports = {
   insertTenant, updateTenantStatus, updateTenantPlan, deleteTenantRow, addAuditLog,
   setTenantEmailVerification, markTenantEmailVerified,
   getTenantByStripeCustomerId, setTenantStripeCustomer, updateTenantSubscription,
+  setTenantCanceledAt, listTenantsPendingDeletion,
   getPlatformSetting, setPlatformSetting,
   getPlatformUserByUsername, listPlatformUsers, deletePlatformUserRow,
   insertSupportSession, getSupportSession, markSupportSessionConsumed,

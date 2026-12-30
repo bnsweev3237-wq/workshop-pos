@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.22.0',
+    date: '2026-12-30',
+    notes: [
+      '(Hosted platform) The admin console now tracks how long a tenant\'s Stripe subscription has been canceled, and surfaces a "Delete" button, admin-only, once it\'s been 30 days — enforcing the Terms/Privacy pages\' promise to delete a closed shop\'s data after that window. Nothing deletes on its own: a platform admin has to review the queue and type the tenant\'s subdomain back to confirm. Resubscribing within the 30 days clears the countdown automatically.',
+    ],
+  },
+  {
     version: '2.21.2',
     date: '2026-12-28',
     notes: [

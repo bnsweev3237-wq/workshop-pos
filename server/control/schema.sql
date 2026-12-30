@@ -7,8 +7,11 @@ CREATE TABLE IF NOT EXISTS tenants (
   slug TEXT NOT NULL UNIQUE COLLATE NOCASE,
   business_name TEXT NOT NULL,
   -- 'provisioning': being created, not yet reachable. 'active': normal. 'suspended': blocked
-  -- (403 on every request, session killed) but the data and row are kept. 'deleted': soft-
-  -- deleted, treated as unknown by tenant resolution.
+  -- (403 on every request, session killed) but the data and row are kept. 'deleted': set by
+  -- server/tenancy/deletion.js once a platform admin confirms permanent deletion (see
+  -- canceled_at below) — by that point the tenant's actual data directory is already gone from
+  -- disk; this row (and the audit_log entry recording who/when/why) is what's left on purpose,
+  -- as the only remaining record that the account ever existed.
   status TEXT NOT NULL DEFAULT 'provisioning' CHECK(status IN ('provisioning', 'active', 'suspended', 'deleted')),
   -- Plan content (feature flags, usage caps) lives in code (server/lib/plans.js) — this is
   -- just which named plan applies. No billing integration in this phase; an operator sets
@@ -37,6 +40,12 @@ CREATE TABLE IF NOT EXISTS tenants (
   stripe_customer_id TEXT,
   stripe_subscription_id TEXT,
   stripe_subscription_status TEXT,
+  -- Set the moment a subscription first enters a canceled-like state (canceled/unpaid/
+  -- incomplete_expired — see server/lib/billing.js#applyWebhookEvent), cleared back to NULL the
+  -- moment it's active/trialing again. Not touched by admin-initiated suspension — this is
+  -- specifically the Stripe-driven "shop closed" clock the Terms/Privacy pages promise 30 days
+  -- against (server/tenancy/deletion.js). NULL means no countdown is running.
+  canceled_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );

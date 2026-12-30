@@ -57,10 +57,18 @@
   <div class="card">
     <h2>Tenants</h2>
     <table class="items-table">
-      <thead><tr><th>Slug</th><th>Business</th><th>Status</th><th>Plan</th><th>Created</th><th>Disk usage</th><th></th></tr></thead>
+      <thead><tr><th>Slug</th><th>Business</th><th>Status</th><th>Plan</th><th>Created</th><th>Canceled</th><th>Disk usage</th><th></th></tr></thead>
       <tbody id="tenantRows"></tbody>
     </table>
     <div class="empty" id="tenantsEmpty" hidden>No tenants yet.</div>
+    <div class="help" style="margin-top:10px">
+      <b>Canceled</b> tracks a tenant's Stripe subscription, not an admin suspension — it starts
+      the moment a subscription first goes canceled/unpaid/expired, clears itself if they
+      resubscribe, and (per the Terms/Privacy pages) makes a tenant eligible for permanent
+      deletion 30 days later. Nothing deletes on its own — a tenant past that window gets a
+      <b>Delete</b> button here, admin-only, and the deletion itself re-checks the 30-day window
+      regardless of what this page shows.
+    </div>
   </div>
 
   <div class="card" id="createTenantCard" hidden>

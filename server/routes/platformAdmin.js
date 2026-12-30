@@ -20,6 +20,7 @@ const { checkForUpdate, applyUpdate } = require('../lib/selfUpdate');
 const { PLANS } = require('../lib/plans');
 const { getPlatformMailConfig, setPlatformMailConfig, sendPlatformMail, isValidEmail } = require('../lib/platformMail');
 const { provisionTenant, ProvisionError } = require('../tenancy/provision');
+const { isEligibleForDeletion, deleteTenantPermanently, DeletionError } = require('../tenancy/deletion');
 
 const router = express.Router();
 
@@ -99,6 +100,7 @@ router.get('/tenants', requirePlatformStaff, async (req, res) => {
     return {
       id: t.id, slug: t.slug, businessName: t.business_name, status: t.status, plan: t.plan,
       createdAt: t.created_at, dbBytes, backupBytes, photoBytes,
+      canceledAt: t.canceled_at, eligibleForDeletion: isEligibleForDeletion(t),
     };
   }));
   res.json(out);
@@ -147,6 +149,10 @@ router.post('/tenants/:id/plan', requirePlatformAdmin, (req, res) => {
 router.post('/tenants/:id/status', requirePlatformAdmin, (req, res) => {
   const tenant = getTenantById(req.params.id);
   if (!tenant) return res.status(404).json({ error: 'not_found' });
+  // A deleted tenant has no data directory left to suspend or reactivate into — this route
+  // never has a reason to touch one (same terminal treatment as deleteTenantPermanently's own
+  // re-check: 'deleted' only ever comes from there, never from here).
+  if (tenant.status === 'deleted') return res.status(409).json({ error: 'already_deleted', message: 'This tenant was permanently deleted and can\u2019t be reactivated.' });
   const { status } = req.body || {};
   if (!['active', 'suspended'].includes(status)) {
     return res.status(400).json({ error: 'invalid_input', message: 'Status must be active or suspended.' });
@@ -154,6 +160,25 @@ router.post('/tenants/:id/status', requirePlatformAdmin, (req, res) => {
   updateTenantStatus(tenant.id, status);
   addAuditLog(tenant.id, req.platformUser.username, status === 'suspended' ? 'suspended' : 'activated', {});
   res.json({ ok: true, status });
+});
+
+// Permanently deletes a tenant's data — the admin-confirmation step in front of the automated
+// 30-day-after-cancellation clock (server/tenancy/deletion.js). Admin-only, same split as plan/
+// status changes: support can see a tenant is eligible (it's in the /tenants response) but can't
+// pull the trigger. deleteTenantPermanently re-checks eligibility itself regardless of what this
+// route believes, so there's no path to deleting a tenant that hasn't actually been canceled for
+// 30 days, even via a buggy or malicious direct request.
+router.post('/tenants/:id/delete', requirePlatformAdmin, async (req, res) => {
+  try {
+    await deleteTenantPermanently(req.params.id, { actor: req.platformUser.username });
+    res.json({ ok: true });
+  } catch (err) {
+    if (err instanceof DeletionError) {
+      return res.status(err.code === 'not_found' ? 404 : 409).json({ error: err.code, message: err.message });
+    }
+    console.error('Tenant deletion failed:', err);
+    res.status(502).json({ error: 'delete_failed', message: 'Something went wrong deleting that tenant. Try again.' });
+  }
 });
 
 // Support need (locked-out owner, forgot password), so support can do this too — unlike plan/

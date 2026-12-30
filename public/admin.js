@@ -69,6 +69,9 @@
       try { availablePlans = await api('GET', '/api/platform/admin/plans'); } catch { /* fall back to plain text below */ }
     }
     const tenants = await api('GET', '/api/platform/admin/tenants');
+    // Eligible-for-deletion tenants are rare and need a human to actually notice them — float
+    // them to the top rather than make staff scan the whole (potentially long) list for one.
+    tenants.sort((a, b) => (b.eligibleForDeletion - a.eligibleForDeletion) || (a.canceledAt || Infinity) - (b.canceledAt || Infinity));
     const tb = $('tenantRows');
     tb.innerHTML = '';
     for (const t of tenants) {
@@ -77,17 +80,25 @@
         ? `<div class="plan-cell"><select class="plan-select">${availablePlans.map((p) => `<option value="${esc(p)}" ${p === t.plan ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select><button class="btn sm plan-apply">Set</button></div>`
         : esc(t.plan);
       const isSuspended = t.status === 'suspended';
-      const statusBtn = me.role === 'admin'
+      const isDeleted = t.status === 'deleted';
+      const statusBtn = (me.role === 'admin' && !isDeleted)
         ? `<button class="btn sm ${isSuspended ? '' : 'danger'} toggle-status">${isSuspended ? 'Activate' : 'Suspend'}</button>`
         : '';
+      const daysSinceCanceled = t.canceledAt ? Math.floor((Date.now() - t.canceledAt) / (24 * 60 * 60 * 1000)) : null;
+      const cancelCell = t.canceledAt
+        ? `<span class="${t.eligibleForDeletion ? 'status danger' : 'hint'}">${daysSinceCanceled}d ago${t.eligibleForDeletion ? ' — eligible' : ''}</span>`
+        : '<span class="hint">—</span>';
+      const deleteBtn = (me.role === 'admin' && t.eligibleForDeletion)
+        ? '<button class="btn sm danger delete-tenant">Delete</button>' : '';
       tr.innerHTML = `
         <td>${esc(t.slug)}</td>
         <td>${esc(t.businessName)}</td>
         <td><span class="status${isSuspended ? ' danger' : ''}">${esc(t.status)}</span></td>
         <td>${planCell}</td>
         <td>${new Date(t.createdAt).toLocaleDateString()}</td>
+        <td>${cancelCell}</td>
         <td class="disk-usage"><div class="total">${formatBytes(t.dbBytes)} db, ${formatBytes(t.backupBytes)} backups</div><div class="hint">${formatBytes(t.photoBytes)} photos, included in db</div></td>
-        <td class="acts"><button class="btn sm open-tenant">Open</button> <button class="btn sm reset-password">Reset password</button> ${statusBtn}</td>
+        <td class="acts"><button class="btn sm open-tenant">Open</button> <button class="btn sm reset-password">Reset password</button> ${statusBtn} ${deleteBtn}</td>
       `;
       tr.querySelector('.open-tenant').onclick = () => openTenant(t.id, t.slug);
       tr.querySelector('.reset-password').onclick = () => resetTenantPassword(t.id, t.slug);
@@ -111,9 +122,29 @@
           catch (e) { alert(e.message || 'Could not change that tenant\'s status.'); toggleBtn.disabled = false; }
         };
       }
+      const deleteBtnEl = tr.querySelector('.delete-tenant');
+      if (deleteBtnEl) deleteBtnEl.onclick = () => deleteTenant(t, deleteBtnEl);
       tb.appendChild(tr);
     }
     $('tenantsEmpty').hidden = tenants.length > 0;
+  }
+
+  // Permanent, no undo — the subscription has already been canceled for 30+ days (the server
+  // re-checks this regardless of what the button here believes). Typing the slug back is a
+  // stronger confirmation than a plain OK/Cancel dialog, deliberately, for the one admin action
+  // in this console that can't be reversed afterward.
+  async function deleteTenant(t, btn) {
+    const typed = prompt(`This permanently deletes all of "${t.businessName}"'s data — items, sales, customers, everything. There is no undo.\n\nType the subdomain (${t.slug}) to confirm:`);
+    if (typed !== t.slug) { if (typed !== null) alert('Typed value didn\u2019t match — nothing was deleted.'); return; }
+    btn.disabled = true;
+    try {
+      await api('POST', `/api/platform/admin/tenants/${t.id}/delete`, {});
+      alert(`${t.businessName} (${t.slug}) has been permanently deleted.`);
+      loadTenants();
+    } catch (e) {
+      alert(e.message || 'Could not delete that tenant.');
+      btn.disabled = false;
+    }
   }
 
   async function openTenant(id, slug) {

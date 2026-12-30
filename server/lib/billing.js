@@ -28,6 +28,22 @@ function isBillingConfigured() {
   return !!STRIPE_SECRET_KEY;
 }
 
+// A subscription in any of these Stripe statuses is what starts (or keeps running) the 30-day
+// deletion clock — see schema.sql's tenants.canceled_at and server/tenancy/deletion.js.
+// past_due/incomplete are deliberately excluded: Stripe is still retrying the charge on its own
+// dunning schedule, same policy note as applyWebhookEvent below.
+const CANCELED_LIKE_STATUSES = ['canceled', 'unpaid', 'incomplete_expired'];
+
+// Works out the next canceled_at for a tenant given its current value and the status a webhook
+// event just reported: stamps "now" the moment a subscription first goes canceled-like, clears
+// it the moment the subscription is back in good standing, and otherwise leaves it as-is
+// (already canceled and still canceled, or was never canceled and still isn't).
+function nextCanceledAt(currentCanceledAt, newStatus) {
+  if (CANCELED_LIKE_STATUSES.includes(newStatus)) return currentCanceledAt || Date.now();
+  if (newStatus === 'active' || newStatus === 'trialing') return null;
+  return currentCanceledAt;
+}
+
 // The plan names that actually have a price configured right now — what the "Upgrade" UI
 // offers. Empty whenever billing isn't configured at all, same as every other call here.
 function purchasablePlans() {
@@ -114,9 +130,13 @@ function constructWebhookEvent(rawBody, signature) {
 //   - active/trialing with a recognized price -> adopt that price's plan.
 //   - canceled/unpaid/incomplete_expired -> fall back to the free 'trial' plan. The tenant and
 //     its data are untouched (this is not the same as suspension); it just loses whatever the
-//     paid plan's feature flags/usage caps granted on top of trial's.
+//     paid plan's feature flags/usage caps granted on top of trial's. Also starts (or keeps
+//     running) the tenants.canceled_at deletion clock — see nextCanceledAt above.
 //   - past_due/incomplete -> keep the current plan as-is (Stripe is still retrying the charge
-//     per its own dunning schedule); only the status string changes, for display.
+//     per its own dunning schedule); only the status string changes, for display. Does not
+//     touch canceled_at either way.
+//   - active/trialing -> also clears canceled_at: a shop that comes back off a canceled
+//     subscription isn't on any deletion countdown anymore.
 // A subscription event for a customer id with no matching tenant is logged and ignored rather
 // than thrown — Stripe retries a webhook that errors, and there's nothing to retry into.
 async function applyWebhookEvent(event) {
@@ -134,14 +154,20 @@ async function applyWebhookEvent(event) {
     } else if (obj.status === 'canceled' || obj.status === 'unpaid' || obj.status === 'incomplete_expired') {
       nextPlan = 'trial';
     }
-    controlDb.updateTenantSubscription(tenant.id, { subscriptionId: obj.id, status: obj.status, plan: nextPlan });
+    controlDb.updateTenantSubscription(tenant.id, {
+      subscriptionId: obj.id, status: obj.status, plan: nextPlan,
+      canceledAt: nextCanceledAt(tenant.canceled_at, obj.status),
+    });
     return;
   }
 
   if (event.type === 'customer.subscription.deleted') {
     const tenant = controlDb.getTenantByStripeCustomerId(obj.customer);
     if (!tenant) { console.error(`Stripe webhook: no tenant for customer ${obj.customer}`); return; }
-    controlDb.updateTenantSubscription(tenant.id, { subscriptionId: obj.id, status: 'canceled', plan: 'trial' });
+    controlDb.updateTenantSubscription(tenant.id, {
+      subscriptionId: obj.id, status: 'canceled', plan: 'trial',
+      canceledAt: nextCanceledAt(tenant.canceled_at, 'canceled'),
+    });
   }
 }
 

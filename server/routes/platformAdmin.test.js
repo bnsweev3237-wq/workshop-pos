@@ -262,6 +262,54 @@ async function main() {
   const gammaLoginImmediately = await request(port, { path: '/api/auth/login', method: 'POST', host: 'gamma.localhost', body: { username: 'gail', password: 'gammapass123' } });
   assert(gammaLoginImmediately.status === 200, 'skipVerification means the new owner can log in immediately, no "check your email" step');
 
+  // ===================================================================================
+  // Automated deletion review queue (server/tenancy/deletion.js) — the 30-day-after-
+  // cancellation promise in Terms/Privacy. canceled_at is backdated directly in control.db to
+  // simulate the passage of time without actually waiting 30 real days; everything else here
+  // goes through the real HTTP endpoints.
+  // ===================================================================================
+  const deltaCreate = await admin.post('/api/platform/admin/tenants', { businessName: 'Delta Designs', slug: 'delta', username: 'dee', password: 'deltapass123', email: 'dee@example.com' });
+  assert(deltaCreate.status === 200, 'delta tenant created for the deletion tests below');
+  const deltaTenant = controlDb.getTenantBySlug('delta');
+
+  const neverCanceledDelete = await admin.post(`/api/platform/admin/tenants/${deltaTenant.id}/delete`, {});
+  assert(neverCanceledDelete.status === 409 && neverCanceledDelete.data.error === 'not_eligible', 'a tenant that was never canceled cannot be deleted');
+
+  controlDb.setTenantCanceledAt(deltaTenant.id, Date.now() - 5 * 24 * 60 * 60 * 1000); // 5 days ago
+  const recentlyCanceledList = (await admin.get('/api/platform/admin/tenants')).data.find((t) => t.slug === 'delta');
+  assert(recentlyCanceledList.canceledAt && recentlyCanceledList.eligibleForDeletion === false, 'canceled 5 days ago shows up, but isn\'t eligible for deletion yet');
+  const tooSoonDelete = await admin.post(`/api/platform/admin/tenants/${deltaTenant.id}/delete`, {});
+  assert(tooSoonDelete.status === 409 && tooSoonDelete.data.error === 'not_eligible', 'a tenant canceled less than 30 days ago is refused, even via a direct request');
+
+  controlDb.setTenantCanceledAt(deltaTenant.id, Date.now() - 31 * 24 * 60 * 60 * 1000); // 31 days ago
+  const eligibleList = (await admin.get('/api/platform/admin/tenants')).data.find((t) => t.slug === 'delta');
+  assert(eligibleList.eligibleForDeletion === true, 'canceled 31 days ago is now eligible for deletion');
+
+  const dbPathBeforeDelete = require('../tenancy/pool').dbPathFor(deltaTenant.id);
+  assert(fs.existsSync(dbPathBeforeDelete), 'delta\'s database file exists on disk before deletion');
+
+  const supportDelete = await support.post(`/api/platform/admin/tenants/${deltaTenant.id}/delete`, {});
+  assert(supportDelete.status === 403, 'support cannot delete a tenant, even one that\'s eligible');
+
+  const realDelete = await admin.post(`/api/platform/admin/tenants/${deltaTenant.id}/delete`, {});
+  assert(realDelete.status === 200 && realDelete.data.ok === true, 'admin can permanently delete an eligible tenant');
+  assert(!fs.existsSync(path.dirname(dbPathBeforeDelete)), 'the tenant\'s entire data directory is actually gone from disk, not just flagged');
+
+  const deletedRow = controlDb.getTenantById(deltaTenant.id);
+  assert(deletedRow && deletedRow.status === 'deleted', 'the control-plane row survives (for the audit trail) with status flipped to deleted');
+
+  const deltaUnreachable = await request(port, { path: '/api/auth/status', host: 'delta.localhost' });
+  assert(deltaUnreachable.status === 404, 'the deleted tenant\'s subdomain is unreachable, same as one that never existed');
+
+  const secondDeleteAttempt = await admin.post(`/api/platform/admin/tenants/${deltaTenant.id}/delete`, {});
+  assert(secondDeleteAttempt.status === 409 && secondDeleteAttempt.data.error === 'not_eligible', 'deleting an already-deleted tenant again is refused, not silently re-run');
+
+  const unknownTenantDelete = await admin.post('/api/platform/admin/tenants/t_doesnotexist00000000000/delete', {});
+  assert(unknownTenantDelete.status === 404, 'deleting an unknown tenant id 404s');
+
+  const reactivateDeleted = await admin.post(`/api/platform/admin/tenants/${deltaTenant.id}/status`, { status: 'active' });
+  assert(reactivateDeleted.status === 409 && reactivateDeleted.data.error === 'already_deleted', 'a permanently deleted tenant cannot be suspended/reactivated — there\'s no data left to toggle');
+
   server.close();
 
   // ===================================================================================

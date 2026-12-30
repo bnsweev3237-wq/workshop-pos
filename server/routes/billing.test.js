@@ -206,6 +206,27 @@ async function runConfigured() {
     assert(t.plan === 'trial' && t.stripe_subscription_status === 'canceled', `canceling falls back to the free trial plan (got plan=${t.plan}, status=${t.stripe_subscription_status})`);
     const stillExists = controlDb.getTenantBySlug('acme');
     assert(stillExists && stillExists.status === 'active', 'the tenant account itself is completely untouched by cancellation');
+    assert(typeof t.canceled_at === 'number' && t.canceled_at > 0, 'cancellation stamps canceled_at, starting the 30-day deletion clock (server/tenancy/deletion.js)');
+  }
+
+  // 4b) Resubscribing clears the cancellation clock entirely — a shop that comes back isn't on
+  // any deletion countdown anymore.
+  {
+    const { payload, header } = sign(subEvent('customer.subscription.updated', { status: 'active', priceId: 'price_basic_fake', id: 'sub_fake2' }));
+    const res = await postWebhook(payload, header);
+    assert(res.status === 200, 'reactivation event accepted');
+    const t = controlDb.getTenantById(acmeTenant.id);
+    assert(t.plan === 'basic' && t.canceled_at === null, `resubscribing clears canceled_at (got plan=${t.plan}, canceled_at=${t.canceled_at})`);
+  }
+
+  // 4c) Cancel again (a fresh subscription id, as a second real cancellation would have) so the
+  // rest of this test — which expects plan=trial/status=canceled from here on — still holds.
+  {
+    const { payload, header } = sign(subEvent('customer.subscription.deleted', { status: 'canceled', priceId: 'price_pro_fake', id: 'sub_fake2' }));
+    const res = await postWebhook(payload, header);
+    assert(res.status === 200, 'second cancellation event accepted');
+    const t = controlDb.getTenantById(acmeTenant.id);
+    assert(t.plan === 'trial' && typeof t.canceled_at === 'number', `canceled again, clock restarted (got plan=${t.plan}, canceled_at=${t.canceled_at})`);
   }
 
   // 5) An event for a Stripe customer id with no matching tenant is a safe no-op, not a crash —

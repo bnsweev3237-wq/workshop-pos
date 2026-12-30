@@ -828,7 +828,8 @@ request before touching anything, and keeps a tenant's `plan` column in sync aut
 active/trialing adopts whichever plan the subscribed price maps to, and canceled/unpaid falls
 back to the free `trial` plan (data and the account itself are untouched — this is not the same
 as suspension). A past-due payment just updates the status shown in Settings while Stripe's own
-retry schedule runs; nothing is cut off mid-grace-period.
+retry schedule runs; nothing is cut off mid-grace-period. Going canceled-like also starts the
+30-day deletion clock described below (`tenants.canceled_at`); resubscribing clears it.
 
 **Signup and email verification** — the sign-up form (`/signup.html`) links to `/terms.html` and
 `/privacy.html` above its submit button; both are static pages, not lawyer-reviewed, with a few
@@ -848,11 +849,29 @@ reachable on a tenant's subdomain. Two roles: `support` can view every tenant an
 usage, use "Open" to start a support session inside a tenant's account, and reset a tenant
 user's password; `admin` can do everything `support` can, plus change a tenant's plan, suspend/
 reactivate a tenant, create a tenant by hand, trigger a platform-wide update, manage other staff
-accounts, and change the platform's outgoing email settings (the "Platform email settings" card
-— same config the env vars above seed, editable live, with a test-send button). Day-to-day
-tenant operations are meant to live here, not over SSH — the operator CLI below still exists for
-scripting and the rare case the console itself is unreachable (e.g. no staff accounts at all),
-but a password reset, a suspend, or creating a one-off tenant no longer needs shell access.
+accounts, change the platform's outgoing email settings (the "Platform email settings" card —
+same config the env vars above seed, editable live, with a test-send button), and permanently
+delete a tenant once it's eligible (see below). Day-to-day tenant operations are meant to live
+here, not over SSH — the operator CLI below still exists for scripting and the rare case the
+console itself is unreachable (e.g. no staff accounts at all), but a password reset, a suspend,
+or creating a one-off tenant no longer needs shell access.
+
+**Automated deletion review queue** (`server/tenancy/deletion.js`) — the enforcement side of the
+Terms/Privacy pages' promise that a closed shop's data is kept for 30 days, then deleted. Nothing
+deletes on its own: the "Canceled" column in the admin console's tenant list shows how long ago
+each tenant's Stripe subscription went canceled-like (`tenants.canceled_at`, set and cleared
+automatically by the billing webhook above), and once that's 30+ days, a `Delete` button appears
+for `admin` staff only (`support` can see the countdown but not act on it). Deleting requires
+typing the tenant's own subdomain back to confirm, then permanently removes its entire data
+directory from disk — there is no undo, and no second backup copy kept elsewhere once it's gone.
+The control-plane row itself survives with `status: 'deleted'` (an audit-log entry records who
+did it and when) so there's a record the account existed at all, even though its data isn't
+recoverable. The actual 30-day eligibility check happens server-side regardless of what the
+console shows, so a stale page or a direct API request can't delete a tenant early. There's
+deliberately no fully-automatic path here — a platform admin always has to look at the queue and
+click Delete themselves; if that's ever not wanted, `server/tenancy/deletion.js`'s
+`listPendingDeletions()`/`deleteTenantPermanently()` are the two functions a cron-style job would
+call instead.
 
 The "Open" button is the one deliberate exception to tenant isolation anywhere in this system:
 it mints a one-time, 5-minute, single-tenant-scoped link rather than ever touching a tenant's
@@ -881,12 +900,14 @@ node scripts/tenant-admin.js remove-staff <username>
 `server/routes/multitenant.isolation.test.js` (tenant data isolation under adversarial
 conditions — spoofed headers, cross-tenant cookie replay, a hand-tampered session row, 400
 concurrent requests with the connection pool forced to evict constantly), `server/routes/
-platformAdmin.test.js` (the admin console and impersonation mechanism specifically, including
-that a token minted for one tenant is rejected outright on another tenant's host),
-`server/routes/billing.test.js` (billing's "inert with no key configured" behavior, the webhook
-route's real HMAC signature verification against its raw request body, and the plan-sync policy
-for every subscription status), and `server/routes/singleTenant.regression.test.js` (proves
-none of this changed single-tenant behavior).
+platformAdmin.test.js` (the admin console, the impersonation mechanism — including that a token
+minted for one tenant is rejected outright on another tenant's host — and the deletion review
+queue, including that a tenant can't be deleted before its 30-day clock runs out even via a
+direct request), `server/routes/billing.test.js` (billing's "inert with no key configured"
+behavior, the webhook route's real HMAC signature verification against its raw request body, the
+plan-sync policy for every subscription status, and that canceled_at starts/clears correctly),
+and `server/routes/singleTenant.regression.test.js` (proves none of this changed single-tenant
+behavior).
 
 ## Sell page on a phone
 

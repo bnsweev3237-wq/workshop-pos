@@ -95,6 +95,18 @@ function openCount() {
   return entries.size;
 }
 
+// Closes and forgets one tenant's connection, if open — for server/tenancy/deletion.js, which
+// must release the file handle before removing the tenant's directory out from under it.
+// Doesn't wait for inflight requests to drain (nothing calls this mid-request; a tenant already
+// flagged status 'deleted' rejects any new request before it reaches here — see
+// resolveTenant.js), so closing right away is safe.
+function closeTenant(tenantId) {
+  const entry = entries.get(tenantId);
+  if (!entry) return;
+  try { entry.db.close(); } catch { /* already closed */ }
+  entries.delete(tenantId);
+}
+
 function closeAll() {
   for (const [id, entry] of entries) {
     try { entry.db.close(); } catch { /* already closed */ }
@@ -103,6 +115,6 @@ function closeAll() {
 }
 
 module.exports = {
-  acquire, release, withTenant, evictIdle, startEvictionTimer, closeAll, openCount,
+  acquire, release, withTenant, evictIdle, startEvictionTimer, closeAll, closeTenant, openCount,
   dbPathFor, POOL_MAX, TENANTS_DIR, DATA_ROOT,
 };
