@@ -15,6 +15,14 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '2.23.0',
+    date: '2026-12-30',
+    notes: [
+      '(Hosted platform) Redesigned the hosted plans: Trial (full access, 1 admin, auto-disabled 30 days after signup if you haven\'t converted, permanently deleted at 45 days, and that email address can\'t start another trial for 2 years), Basic (Materials/Items/Reports only — no Sell, Custom Orders, or Consignment — 150 items / 400 materials, 1 admin), Pro (everything except Consignment, no item/material limits, 1 admin + 1 manager + 2 cashiers), and the new Cosigner tier (everything, 2 admins + 2 managers + 2 leads + 5 cashiers). A platform admin can now grant a Cosigner customer extra seats per role from the admin console. Pro no longer includes Consignment — a shop that needs it moves to Cosigner.',
+      '(Self-hosted) The Stand Alone product now actually requires a license key: once an install is pointed at a license server (a new, opt-in setup step), it has to have a currently valid key to run — previously any install with no key ran fully unrestricted regardless. An install that\'s never been set up this way, including the desktop app, is completely unaffected.',
+    ],
+  },
+  {
     version: '2.22.0',
     date: '2026-12-30',
     notes: [

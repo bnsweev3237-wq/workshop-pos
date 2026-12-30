@@ -4,9 +4,12 @@
 // rather than erroring. Flipping it on later (once there's a real Stripe account) is meant to
 // be an env-var change only — nothing here should need code changes to go live.
 //
-// Only the two paid plans in server/lib/plans.js (basic, pro) have a Stripe price behind them —
-// trial is the free/default tier nobody buys a subscription for. A tenant without a configured
-// price for a given CRAFTIUM_STRIPE_PRICE_* env var simply can't check out into that plan yet.
+// Only the paid plans in server/lib/plans.js (basic, pro, cosigner) have a Stripe price behind
+// them — trial is the free/default tier nobody buys a subscription for. A tenant without a
+// configured price for a given CRAFTIUM_STRIPE_PRICE_* env var simply can't check out into that
+// plan yet. Cosigner's own per-tenant seat overrides (server/routes/platformAdmin.js's
+// /tenants/:id/seats) are a separate, admin-managed lever — no Stripe quantity/metered billing
+// involved, so there's nothing seat-related to wire up here.
 const controlDb = require('../control/db');
 const { PLANS } = require('./plans');
 
@@ -19,6 +22,7 @@ const STRIPE_WEBHOOK_SECRET = process.env.CRAFTIUM_STRIPE_WEBHOOK_SECRET || '';
 const PLAN_TO_PRICE = {
   basic: process.env.CRAFTIUM_STRIPE_PRICE_BASIC || '',
   pro: process.env.CRAFTIUM_STRIPE_PRICE_PRO || '',
+  cosigner: process.env.CRAFTIUM_STRIPE_PRICE_COSIGNER || '',
 };
 const PRICE_TO_PLAN = Object.fromEntries(
   Object.entries(PLAN_TO_PRICE).filter(([, priceId]) => priceId).map(([plan, priceId]) => [priceId, plan])

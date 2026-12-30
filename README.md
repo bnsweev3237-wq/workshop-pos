@@ -814,12 +814,15 @@ exactly as everything above describes, completely unaffected by any of this.
   settings" card with no redeploy or restart, which is the easier way to change providers later.
   Nothing here is required to boot; with none of it set, the server starts normally and logs a
   warning that account verification emails won't send until it's configured one way or the other.
-- `CRAFTIUM_STRIPE_SECRET_KEY` / `CRAFTIUM_STRIPE_WEBHOOK_SECRET` and `CRAFTIUM_STRIPE_PRICE_BASIC`
-  / `CRAFTIUM_STRIPE_PRICE_PRO` — self-serve subscription billing (upgrading/managing a plan from
-  a tenant's own Settings tab, via Stripe Checkout and the Stripe customer portal — see "Billing"
-  below). All optional and unrelated to boot either way: with none of it set, the server starts
-  normally and the Billing card simply doesn't appear in Settings — nothing in the app is gated
-  by this, same "groundwork, inert until configured" convention as License above.
+- `CRAFTIUM_STRIPE_SECRET_KEY` / `CRAFTIUM_STRIPE_WEBHOOK_SECRET` and one
+  `CRAFTIUM_STRIPE_PRICE_<PLAN>` per paid plan (`CRAFTIUM_STRIPE_PRICE_BASIC` /
+  `_PRO` / `_COSIGNER` — trial has no price, it's free) — self-serve subscription billing
+  (upgrading/managing a plan from a tenant's own Settings tab, via Stripe Checkout and the
+  Stripe customer portal — see "Billing" below). All optional and unrelated to boot either way:
+  with none of it set, the server starts normally and the Billing card simply doesn't appear in
+  Settings — nothing in the app is gated by this. (This is a different opt-in from
+  `LICENSE_SERVER_URL` above: that one actually blocks the self-hosted product once set, this
+  one never gates anything, a tenant on an unpurchasable plan just can't check out into it yet.)
 
 **Isolation** — one SQLite file per tenant, not shared tables with a `tenant_id` column. A
 tenant is resolved from the subdomain in the request's `Host` header before anything else runs

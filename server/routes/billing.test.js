@@ -132,8 +132,9 @@ async function runConfigured() {
   assert(billing.isBillingConfigured() === true, 'isBillingConfigured() is true once CRAFTIUM_STRIPE_SECRET_KEY is set');
   assert(billing.planForPriceId('price_basic_fake') === 'basic', 'planForPriceId maps the configured basic price back to the basic plan');
   assert(billing.planForPriceId('price_pro_fake') === 'pro', 'planForPriceId maps the configured pro price back to the pro plan');
+  assert(billing.planForPriceId('price_cosigner_fake') === 'cosigner', 'planForPriceId maps the configured cosigner price back to the cosigner plan');
   assert(billing.planForPriceId('price_unknown') === null, 'an unrecognized price id maps to null rather than guessing');
-  assert(billing.purchasablePlans().slice().sort().join(',') === 'basic,pro', 'purchasablePlans lists exactly the plans with a configured price');
+  assert(billing.purchasablePlans().slice().sort().join(',') === 'basic,cosigner,pro', 'purchasablePlans lists exactly the plans with a configured price');
 
   const { server, port } = await startServer(0);
 
@@ -147,7 +148,7 @@ async function runConfigured() {
 
   const status = await acme.get('/api/billing/status');
   assert(status.status === 200 && status.data.configured === true, 'GET /api/billing/status reports configured:true once Stripe env vars are set');
-  assert(status.data.purchasablePlans.slice().sort().join(',') === 'basic,pro', 'status reports both purchasable plans');
+  assert(status.data.purchasablePlans.slice().sort().join(',') === 'basic,cosigner,pro', 'status reports all three purchasable plans');
 
   // Stand in for what a real checkout would do (attaching a Stripe customer id to the tenant) —
   // this is the one thing the webhook handler uses to match an incoming event to a tenant, and
@@ -247,6 +248,17 @@ async function runConfigured() {
     assert(t.plan === 'trial', 'the forged event had no effect — tenant is still on trial from step 4, not reverted to basic');
   }
 
+  // 7) Upgrading to the cosigner price works the same as basic/pro — the highest tier, and the
+  // one with per-tenant seat overrides (server/routes/platformAdmin.js), has a real Stripe
+  // price behind it too.
+  {
+    const { payload, header } = sign(subEvent('customer.subscription.updated', { status: 'active', priceId: 'price_cosigner_fake', id: 'sub_fake3' }));
+    const res = await postWebhook(payload, header);
+    assert(res.status === 200, 'cosigner-price event accepted');
+    const t = controlDb.getTenantById(acmeTenant.id);
+    assert(t.plan === 'cosigner', `tenant moves to the cosigner plan on an active-status event for the cosigner price (got ${t.plan})`);
+  }
+
   server.close();
   fs.rmSync(dataDir, { recursive: true, force: true });
 }
@@ -266,6 +278,7 @@ async function main() {
           CRAFTIUM_STRIPE_WEBHOOK_SECRET: 'whsec_test_fake_for_tests',
           CRAFTIUM_STRIPE_PRICE_BASIC: 'price_basic_fake',
           CRAFTIUM_STRIPE_PRICE_PRO: 'price_pro_fake',
+          CRAFTIUM_STRIPE_PRICE_COSIGNER: 'price_cosigner_fake',
         },
       });
     } catch {

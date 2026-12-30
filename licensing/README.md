@@ -5,11 +5,12 @@ never shipped to or run by a customer. Each Craftium instance (one per tenant, s
 same way the current VPS deploy works) can optionally be given a license key and the URL of
 this service; it then checks in once a day to find out what it's licensed for.
 
-This is groundwork: there's no tier catalog yet, no self-serve signup, and nothing in the
-Craftium app is actually gated by a license today (see the comment at the top of
-`server/lib/license.js` in the main app). What exists is the mechanism — issue a license,
-have an instance check in against it, read back what it's allowed — ready for real tiers to be
-defined whenever that's decided, without needing to change how either side talks to the other.
+There's still no tier catalog or self-serve signup here — keys are issued by hand
+(`scripts/manage-license.js`) — but enforcement on the app side is real: once a Craftium
+instance is given this service's URL (`LICENSE_SERVER_URL`), it actually requires a
+currently-valid key to run (see the comment at the top of `server/lib/license.js` in the main
+app, and its "Licensing — single-tenant mode only" README section). An instance that's never
+been pointed at this service at all is completely unaffected, same as before this existed.
 
 ## Running it
 
