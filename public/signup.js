@@ -1,5 +1,12 @@
 (function () {
   const $ = (id) => document.getElementById(id);
+
+  fetch('/api/meta/version').then((r) => r.json()).then(({ envBanner }) => {
+    if (!envBanner) return;
+    $('envBanner').textContent = envBanner;
+    $('envBanner').hidden = false;
+  }).catch(() => {});
+
   const businessName = $('businessName');
   const slug = $('slug');
   const slugStatus = $('slugStatus');
