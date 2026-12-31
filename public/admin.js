@@ -1,5 +1,12 @@
 (function () {
   const $ = (id) => document.getElementById(id);
+
+  fetch('/api/meta/version').then((r) => r.json()).then(({ envBanner }) => {
+    if (!envBanner) return;
+    $('envBanner').textContent = envBanner;
+    $('envBanner').hidden = false;
+  }).catch(() => {});
+
   let me = null;
   let availablePlans = [];
 
