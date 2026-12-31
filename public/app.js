@@ -4904,13 +4904,17 @@ let releaseNotes = [];
 // server/mode.js and server/lib/license.js.
 let appMode = 'single-tenant';
 async function loadVersionInfo() {
-  const { version, releaseNotes: notes, mode } = await api('GET', '/api/meta/version');
+  const { version, releaseNotes: notes, mode, envBanner } = await api('GET', '/api/meta/version');
   releaseNotes = notes;
   appMode = mode || 'single-tenant';
   $('appVersion').textContent = `v${version}`;
   if (appMode === 'multi-tenant') {
     $('licenseCard').hidden = true;
     $('updateCard').hidden = true;
+  }
+  if (envBanner) {
+    $('envBanner').textContent = envBanner;
+    $('envBanner').hidden = false;
   }
 }
 function renderReleaseNotes() {
