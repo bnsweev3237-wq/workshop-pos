@@ -15,6 +15,13 @@
 //     it out first; routine feature work never reaches for this on its own.
 module.exports = [
   {
+    version: '3.0.0',
+    date: '2026-12-31',
+    notes: [
+      '(Hosted platform) New premium add-on: Shopify Sync. Connect a Shopify store (its own separate monthly subscription, under Settings → Shopify Sync) and choose which items to list — Craftium pushes each one\'s stock to Shopify, and a sale on Shopify automatically lowers that item\'s stock back here. This is inventory-only: a Shopify sale never creates a sale record and never appears in Reports, so Shopify revenue still has to be tracked on Shopify\'s own side.',
+    ],
+  },
+  {
     version: '2.23.1',
     date: '2026-12-30',
     notes: [

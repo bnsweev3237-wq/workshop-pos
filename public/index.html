@@ -1093,6 +1093,31 @@
       </div>
     </div>
 
+    <div class="card" id="shopifyCard" hidden>
+      <h2>Shopify Sync</h2>
+      <div class="help">Keeps a connected Shopify store's stock in line with this catalog: list an item here to create/update it on Shopify and push its current stock, and a Shopify sale automatically lowers that item's stock back here. <strong>It only ever adjusts stock — a Shopify sale never creates a sale record, and never shows up in Reports.</strong></div>
+      <div class="hint" id="shopifyStatusLine">Loading…</div>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn primary sm" id="shopifySubscribeBtn" hidden>Subscribe</button>
+        <button class="btn sm" id="shopifyManageBillingBtn" hidden>Manage billing</button>
+        <button class="btn sm" id="shopifyDisconnectBtn" hidden>Disconnect store</button>
+      </div>
+      <div class="row r2" id="shopifyConnectRow" style="margin-top:12px;max-width:520px" hidden>
+        <div><label for="shopifyShopInput">Your Shopify store</label><input id="shopifyShopInput" placeholder="yourshop.myshopify.com"></div>
+        <div style="display:flex;align-items:flex-end;gap:8px">
+          <button class="btn primary sm" id="shopifyConnectBtn">Connect</button>
+        </div>
+      </div>
+      <div id="shopifyItemsSection" style="margin-top:16px" hidden>
+        <h3 style="margin:0 0 8px">Listed items</h3>
+        <table class="items-table">
+          <thead><tr><th>Item</th><th>#</th><th>Stock</th><th>On Shopify</th></tr></thead>
+          <tbody id="shopifyItemRows"></tbody>
+        </table>
+        <div class="empty" id="shopifyItemsEmpty" hidden>No real-catalog items yet — add some in the Items tab first.</div>
+      </div>
+    </div>
+
     <div class="card" id="licenseCard">
       <h2>License</h2>
       <div class="help">Groundwork for a future licensing system — nothing in the app is gated by this today. Entering a key here lets this install check in with a license server you control; leave it blank and everything runs exactly as it always has.</div>

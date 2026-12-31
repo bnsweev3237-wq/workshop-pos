@@ -310,7 +310,7 @@ function showTab(t) {
   if (t === 'orders') loadCustomOrders();
   if (t === 'consignment') loadConsignment();
   if (t === 'reports') renderReports();
-  if (t === 'settings') { loadUsers(); loadSettings(); loadSources(); loadCreators(); loadTaxPresets(); loadCardProcessors(); loadStandaloneDiscountRules(); loadServerBackups(); loadUpdateStatus(); loadDiskUsage(); loadDuplicates(); loadMailSettings(); loadLicenseStatus(); loadBillingStatus(); fillBrandingForm(); }
+  if (t === 'settings') { loadUsers(); loadSettings(); loadSources(); loadCreators(); loadTaxPresets(); loadCardProcessors(); loadStandaloneDiscountRules(); loadServerBackups(); loadUpdateStatus(); loadDiskUsage(); loadDuplicates(); loadMailSettings(); loadLicenseStatus(); loadBillingStatus(); loadShopifyStatus(); fillBrandingForm(); }
 }
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
@@ -4856,6 +4856,80 @@ $('billingUpgradeBasicBtn').onclick = () => goToBillingUrl('/api/billing/checkou
 $('billingUpgradeProBtn').onclick = () => goToBillingUrl('/api/billing/checkout', 'pro');
 $('billingManageBtn').onclick = () => goToBillingUrl('/api/billing/portal');
 
+// ---------- Shopify Sync (premium add-on — see server/lib/shopifyBilling.js/shopify.js) ----------
+// Hidden entirely unless multi-tenant mode AND the platform has a Shopify app configured at
+// all — same posture as the Billing card above. appConfigured is a platform-wide setting (one
+// Shopify app serves every tenant); addonActive/connected are this one tenant's own state.
+async function loadShopifyStatus() {
+  if (appMode !== 'multi-tenant') return;
+  let s;
+  try { s = await api('GET', '/api/shopify/status'); } catch { $('shopifyCard').hidden = true; return; }
+  $('shopifyCard').hidden = !s.appConfigured;
+  if (!s.appConfigured) return;
+
+  $('shopifySubscribeBtn').hidden = s.addonActive;
+  $('shopifyManageBillingBtn').hidden = !s.addonActive;
+  $('shopifyDisconnectBtn').hidden = !s.connected;
+  $('shopifyConnectRow').hidden = !s.addonActive || s.connected;
+  $('shopifyItemsSection').hidden = !s.connected;
+
+  if (!s.addonActive) {
+    $('shopifyStatusLine').textContent = s.addonConfigured ? 'Not subscribed.' : 'Not available to subscribe to yet.';
+    $('shopifySubscribeBtn').hidden = !s.addonConfigured;
+  } else if (!s.connected) {
+    $('shopifyStatusLine').textContent = 'Subscribed — connect your Shopify store below.';
+  } else {
+    const errLine = s.lastSyncError ? ` · Last sync error: ${s.lastSyncError}` : '';
+    $('shopifyStatusLine').textContent = `Connected to ${s.shopDomain}${errLine}`;
+    loadShopifyItems();
+  }
+}
+$('shopifySubscribeBtn').onclick = async () => {
+  try { const { url } = await api('POST', '/api/shopify/addon/checkout', {}); location.href = url; }
+  catch (e) { toast(e.message || 'Could not start checkout'); }
+};
+$('shopifyManageBillingBtn').onclick = async () => {
+  try { const { url } = await api('POST', '/api/shopify/addon/portal', {}); location.href = url; }
+  catch (e) { toast(e.message || 'Could not open billing'); }
+};
+$('shopifyConnectBtn').onclick = () => {
+  const shop = $('shopifyShopInput').value.trim();
+  if (!shop) return toast('Enter your shop as yourshop.myshopify.com');
+  location.href = `/api/shopify/connect?shop=${encodeURIComponent(shop)}`;
+};
+$('shopifyDisconnectBtn').onclick = async () => {
+  if (!await askConfirm('Disconnect this Shopify store? Items already listed stay on Shopify as-is, but Craftium stops syncing stock with them until reconnected.', 'Disconnect store')) return;
+  try { await api('POST', '/api/shopify/disconnect', {}); toast('Disconnected'); loadShopifyStatus(); }
+  catch (e) { toast(e.message || 'Could not disconnect'); }
+};
+async function loadShopifyItems() {
+  let items;
+  try { items = await api('GET', '/api/shopify/items'); } catch { return; }
+  const tb = $('shopifyItemRows'); tb.innerHTML = '';
+  for (const it of items) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td></td><td></td><td></td><td><input type="checkbox" class="shopifyListToggle"></td>`;
+    tr.children[0].textContent = it.name;
+    tr.children[1].textContent = it.itemNo || '';
+    tr.children[2].textContent = it.stock;
+    const toggle = tr.querySelector('.shopifyListToggle');
+    toggle.checked = it.listed;
+    toggle.onchange = async () => {
+      toggle.disabled = true;
+      try {
+        await api('POST', `/api/shopify/items/${it.id}/${toggle.checked ? 'list' : 'unlist'}`, {});
+        toast(toggle.checked ? 'Listed on Shopify' : 'Removed from Shopify');
+      } catch (e) {
+        toggle.checked = !toggle.checked;
+        toast(e.message || 'Could not update Shopify listing');
+      }
+      toggle.disabled = false;
+    };
+    tb.appendChild(tr);
+  }
+  $('shopifyItemsEmpty').hidden = items.length > 0;
+}
+
 // ---------- Backup ----------
 $('exportBtn').onclick = async () => {
   const [allItems, allMats, allSales, allEvents, allSources] = await Promise.all([api('GET', '/api/items/full'), api('GET', '/api/materials'), api('GET', '/api/sales/full'), api('GET', '/api/events'), api('GET', '/api/sources')]);
@@ -4940,7 +5014,7 @@ const HELP_SECTIONS = [
   { title: 'Sell', body: 'Ring up sales, tag them to an open event, and optionally email a receipt — add a customer’s email at checkout and they’ll also get a one-click link to opt into hearing about future fairs, added to your mailing list. Works offline too: a sale made with no connection queues up and syncs once you’re back online.' },
   { title: 'Events', body: 'Set up an event (space cost — $0 is fine, dates, tax rates, item scope, a price adjustment) to track break-even live. Add expenses beyond the space cost, charity-giving rules, and automatic discounts, from the event’s own edit panel — the gear icon, available whether the event is upcoming, live, or already in its past-events history, so an expense can be added before, during, or after. An automatic discount (a category, or everything at the event) is taken off at checkout with no cashier action, and stacks with a ticket line’s own manual discount. Draft events can be cloned for a recurring market, discount rules included.' },
   { title: 'Reports', body: 'Revenue, profit, and tax over a date range; cost/profit by item and by salesperson; material cost owed to each creator, by show (see Items); every event’s "true profit" and a trend of it over time; inventory value; voids and returns; and your mailing-list signups, exportable as a CSV. "Print this section" turns whichever sub-tab you\'re on into a clean, letterhead-topped document (your browser\'s own print-to-PDF — pick "Save as PDF" in the print dialog); "Print full report" does the same for every section at once, each starting on its own page. The dropdown next to the date range lets you pick one specific event instead — every section (and both print buttons) then scopes to just that event\'s own sales, ignoring the date range entirely, and clicking a date-range button switches back.' },
-  { title: 'Settings', body: 'Admin-only: accounts and roles, branding, email alerts (used for receipt emails and the low-stock digest), card processors, tax presets, backups, license status, and standalone discounts. A standalone discount (Discounts card) is always active, any sale, any time — for a discount that only runs during one event, set that up on the event itself instead (Events → edit an event). "Allow stock to go negative" (Inventory) is on by default — a sale, manual Sell, or consignment send always goes through even past what\'s on record; turn it off to block those instead once an item or variant would drop below 0. On the hosted platform, a "Billing" card also appears here once subscription payment is set up, for managing your own plan.' },
+  { title: 'Settings', body: 'Admin-only: accounts and roles, branding, email alerts (used for receipt emails and the low-stock digest), card processors, tax presets, backups, license status, and standalone discounts. A standalone discount (Discounts card) is always active, any sale, any time — for a discount that only runs during one event, set that up on the event itself instead (Events → edit an event). "Allow stock to go negative" (Inventory) is on by default — a sale, manual Sell, or consignment send always goes through even past what\'s on record; turn it off to block those instead once an item or variant would drop below 0. On the hosted platform, a "Billing" card also appears here once subscription payment is set up, for managing your own plan, and a separate "Shopify Sync" card (its own add-on subscription) lets you connect a Shopify store and choose which items to list there — it keeps stock in sync in both directions, but it only ever adjusts stock: a sale on Shopify never creates a sale record here and never shows up in Reports, so Shopify revenue has to be tracked on Shopify\'s own side.' },
 ];
 function renderHelp() {
   $('helpList').innerHTML = HELP_SECTIONS.map(s => `<div class="rn-entry"><div class="rn-head"><b>${esc(s.title)}</b></div><p style="margin:4px 0 0">${esc(s.body)}</p></div>`).join('');
@@ -4998,6 +5072,22 @@ $('licenseRequiredActivateBtn').onclick = async () => {
 (async function boot() {
   addMaterial(); setItemType('made'); setMode('markup'); setTender('cash'); setTestMode(testMode);
   $('footYear').textContent = new Date().getFullYear();
+
+  // One-shot toasts for the redirects server/routes/platformShopify.js's OAuth callback (and
+  // the Shopify add-on Checkout/billing-portal URLs in the Shopify Sync settings card above)
+  // land back on — cleaned from the URL right away so a refresh doesn't re-toast it.
+  {
+    const params = new URLSearchParams(location.search);
+    const shopifyFlag = params.get('shopify'), addonFlag = params.get('shopify_addon');
+    if (shopifyFlag || addonFlag) {
+      if (shopifyFlag === 'connected') toast('Shopify store connected');
+      else if (shopifyFlag === 'error') toast('Could not connect to Shopify — try again');
+      else if (addonFlag === 'success') toast('Shopify Sync subscription active');
+      params.delete('shopify'); params.delete('shopify_addon');
+      const qs = params.toString();
+      history.replaceState(null, '', location.pathname + (qs ? `?${qs}` : ''));
+    }
+  }
   loadVersionInfo().catch(() => {});
   await loadBranding();
   try {
