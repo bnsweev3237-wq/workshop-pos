@@ -559,6 +559,13 @@ CREATE TABLE IF NOT EXISTS shopify_connection (
   -- token is a bearer credential as sensitive as any other secret in this app, unlike e.g.
   -- stripe_customer_id, which is just an identifier and so is stored in plain text elsewhere.
   access_token_encrypted TEXT NOT NULL,
+  -- Shopify's expiring-offline-token flow (required for every app as of late 2026 — a
+  -- non-expiring token now gets a hard 403 from the Admin API): the access token is only good
+  -- for ~1 hour, so it has to be refreshed using this before it lapses. Same encryption as
+  -- access_token_encrypted; same reasoning for why.
+  refresh_token_encrypted TEXT,
+  access_token_expires_at INTEGER,
+  refresh_token_expires_at INTEGER,
   scope TEXT,
   -- The shop's primary Shopify location id — inventory levels are set per-location on
   -- Shopify's side, so every push needs this even though this app has no concept of multiple

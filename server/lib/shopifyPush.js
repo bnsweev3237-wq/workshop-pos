@@ -23,9 +23,48 @@ class ShopifyPushError extends Error {
   constructor(code, message) { super(message); this.code = code; }
 }
 
-function getConnection() {
+// Shopify's access tokens expire in ~1 hour (see server/lib/shopify.js's refreshAccessToken) —
+// refresh proactively, well before that, rather than reacting to a 401 mid-request. Keyed by
+// shop domain so two near-simultaneous calls (a manual "List on Shopify" click landing right as
+// the periodic sync job runs, say) share one in-flight refresh instead of racing Shopify with
+// two — Shopify's own guidance is to refresh one store at a time, since whichever refresh
+// token lands second there invalidates the other's result.
+const REFRESH_MARGIN_MS = 5 * 60 * 1000;
+const refreshesInFlight = new Map();
+
+async function refreshConnection(connection) {
+  const shop = connection.shop_domain;
+  if (refreshesInFlight.has(shop)) return refreshesInFlight.get(shop);
+  const refreshToken = shopifyToken.decrypt(connection.refresh_token_encrypted);
+  const promise = (async () => {
+    const result = await shopify.refreshAccessToken({ shop, refreshToken });
+    const now = Date.now();
+    const newExpiresAt = now + Number(result.expires_in || 3600) * 1000;
+    const newRefreshExpiresAt = now + Number(result.refresh_token_expires_in || 90 * 24 * 3600) * 1000;
+    db.prepare(`
+      UPDATE shopify_connection SET
+        access_token_encrypted = ?, refresh_token_encrypted = ?,
+        access_token_expires_at = ?, refresh_token_expires_at = ?
+      WHERE id = 'default'
+    `).run(shopifyToken.encrypt(result.access_token), shopifyToken.encrypt(result.refresh_token), newExpiresAt, newRefreshExpiresAt);
+    return { accessToken: result.access_token, accessTokenExpiresAt: newExpiresAt };
+  })();
+  refreshesInFlight.set(shop, promise);
+  try {
+    return await promise;
+  } finally {
+    refreshesInFlight.delete(shop);
+  }
+}
+
+async function getConnection() {
   const connection = db.prepare('SELECT * FROM shopify_connection WHERE id = ?').get('default');
   if (!connection) throw new ShopifyPushError('not_connected', 'Connect a Shopify store first.');
+  const needsRefresh = !connection.access_token_expires_at || connection.access_token_expires_at - Date.now() < REFRESH_MARGIN_MS;
+  if (needsRefresh && connection.refresh_token_encrypted) {
+    const { accessToken } = await refreshConnection(connection);
+    return { ...connection, accessToken };
+  }
   return { ...connection, accessToken: shopifyToken.decrypt(connection.access_token_encrypted) };
 }
 
@@ -48,7 +87,7 @@ function existingLinksFor(itemId) {
 // Creates the product fresh, or — if this item already has links from a previous list/relist —
 // updates the same Shopify product + variants in place rather than creating a duplicate.
 async function listItem(itemId) {
-  const connection = getConnection();
+  const connection = await getConnection();
   const found = getItemWithVariants(itemId);
   if (!found) throw new ShopifyPushError('item_not_found', 'That item no longer exists.');
   const { item, variants } = found;
@@ -96,7 +135,7 @@ async function listItem(itemId) {
 }
 
 async function unlistItem(itemId) {
-  const connection = getConnection();
+  const connection = await getConnection();
   const links = existingLinksFor(itemId);
   if (links.length === 0) return;
   const productId = links[0].shopify_product_id;
@@ -114,7 +153,7 @@ async function unlistItem(itemId) {
 // Shopify. Takes an already-fetched connection when the caller has one handy (listItem, just
 // above) to avoid decrypting the token twice in the same request.
 async function pushInventoryForItem(itemId, connection) {
-  const conn = connection || getConnection();
+  const conn = connection || (await getConnection());
   if (!conn.location_id) return; // nothing to push against — see getPrimaryLocationId's own comment
   const links = existingLinksFor(itemId);
   for (const link of links) {

@@ -72,14 +72,35 @@ function verifyCallbackHmac(query) {
   return expected.length === hmac.length && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(hmac));
 }
 
+// expiring=1 is required — as of late 2026 Shopify's Admin API rejects the old non-expiring
+// kind outright (403 "Non-expiring access tokens are no longer accepted"), so every new
+// connection has to ask for an expiring one and be ready to refresh it (see refreshAccessToken
+// below). Form-urlencoded, per Shopify's own docs for this field.
 async function exchangeCodeForToken({ shop, code }) {
   const res = await fetch(`https://${shop}/admin/oauth/access_token`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, code }),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, code, expiring: '1' }).toString(),
   });
   if (!res.ok) throw new Error(`Shopify token exchange failed: ${res.status} ${await res.text().catch(() => '')}`);
-  return res.json(); // { access_token, scope }
+  return res.json(); // { access_token, refresh_token, scope, expires_in, refresh_token_expires_in }
+}
+
+// The access token this app gets is only valid for expires_in seconds (Shopify's current value
+// is 1 hour) — this exchanges the refresh token for a fresh access token (and a fresh refresh
+// token; Shopify rotates it on every use) before that happens. Same endpoint as the initial
+// exchange, different grant_type.
+async function refreshAccessToken({ shop, refreshToken }) {
+  const res = await fetch(`https://${shop}/admin/oauth/access_token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: CLIENT_ID, client_secret: CLIENT_SECRET,
+      grant_type: 'refresh_token', refresh_token: refreshToken,
+    }).toString(),
+  });
+  if (!res.ok) throw new Error(`Shopify token refresh failed: ${res.status} ${await res.text().catch(() => '')}`);
+  return res.json(); // { access_token, refresh_token, scope, expires_in, refresh_token_expires_in }
 }
 
 // Verifies an inbound webhook's X-Shopify-Hmac-Sha256 header against the raw request body —
@@ -127,6 +148,6 @@ async function registerOrderWebhook(shop, accessToken, callbackUrl) {
 
 module.exports = {
   isShopifyAppConfigured, isValidShopDomain, authorizeUrl, verifyState,
-  verifyCallbackHmac, exchangeCodeForToken, verifyWebhookHmac,
+  verifyCallbackHmac, exchangeCodeForToken, refreshAccessToken, verifyWebhookHmac,
   apiRequest, getPrimaryLocationId, registerOrderWebhook,
 };

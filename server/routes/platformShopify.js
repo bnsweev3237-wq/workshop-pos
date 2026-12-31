@@ -65,7 +65,7 @@ router.get('/callback', async (req, res) => {
     return redirectTo('shopify=error');
   }
 
-  const { access_token: accessToken, scope } = tokenResponse;
+  const { access_token: accessToken, refresh_token: refreshToken, scope, expires_in: expiresIn, refresh_token_expires_in: refreshExpiresIn } = tokenResponse;
   let locationId = null;
   try {
     locationId = await shopify.getPrimaryLocationId(shop, accessToken);
@@ -80,13 +80,23 @@ router.get('/callback', async (req, res) => {
       const db = require('../db');
       const now = Date.now();
       db.prepare(`
-        INSERT INTO shopify_connection (id, shop_domain, access_token_encrypted, scope, location_id, connected_at)
-        VALUES ('default', ?, ?, ?, ?, ?)
+        INSERT INTO shopify_connection (
+          id, shop_domain, access_token_encrypted, refresh_token_encrypted,
+          access_token_expires_at, refresh_token_expires_at, scope, location_id, connected_at
+        )
+        VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           shop_domain = excluded.shop_domain, access_token_encrypted = excluded.access_token_encrypted,
+          refresh_token_encrypted = excluded.refresh_token_encrypted,
+          access_token_expires_at = excluded.access_token_expires_at,
+          refresh_token_expires_at = excluded.refresh_token_expires_at,
           scope = excluded.scope, location_id = excluded.location_id, connected_at = excluded.connected_at,
           last_sync_error = NULL
-      `).run(shop, shopifyToken.encrypt(accessToken), scope || null, locationId, now);
+      `).run(
+        shop, shopifyToken.encrypt(accessToken), shopifyToken.encrypt(refreshToken),
+        now + Number(expiresIn || 3600) * 1000, now + Number(refreshExpiresIn || 90 * 24 * 3600) * 1000,
+        scope || null, locationId, now,
+      );
     });
   } catch (err) {
     console.error('Shopify OAuth: failed to store the connection:', err);

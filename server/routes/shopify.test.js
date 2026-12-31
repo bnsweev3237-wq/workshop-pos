@@ -123,13 +123,22 @@ async function runConfigured() {
   let nextShopifyId = 100000;
   const inventoryLevels = new Map(); // inventory_item_id -> available, for the push-listing assertions below
   function ok(body) { return { ok: true, text: async () => JSON.stringify(body), json: async () => body }; }
+  let refreshCount = 0;
   global.fetch = async (url, opts) => {
     const u = String(url);
     const method = (opts && opts.method) || 'GET';
-    const body = opts && opts.body ? JSON.parse(opts.body) : null;
+    // The oauth/access_token endpoint is form-urlencoded (required for the `expiring` field —
+    // see server/lib/shopify.js); every other call in this app still sends JSON.
+    const isForm = u.includes('/admin/oauth/access_token');
+    const body = !opts || !opts.body ? null : isForm ? Object.fromEntries(new URLSearchParams(opts.body)) : JSON.parse(opts.body);
     fetchCalls.push({ url: u, method, body });
     if (u.includes('/admin/oauth/access_token')) {
-      return ok({ access_token: 'shpat_fake_token', scope: 'read_products,write_products' });
+      if (body.grant_type === 'refresh_token') {
+        refreshCount++;
+        return ok({ access_token: `shpat_refreshed_${refreshCount}`, refresh_token: `shprt_refreshed_${refreshCount}`, scope: 'read_products,write_products', expires_in: 3600, refresh_token_expires_in: 7776000 });
+      }
+      assert(body.expiring === '1', 'the initial token exchange asks for an expiring offline token, not the now-rejected non-expiring kind');
+      return ok({ access_token: 'shpat_fake_token', refresh_token: 'shprt_fake_refresh', scope: 'read_products,write_products', expires_in: 3600, refresh_token_expires_in: 7776000 });
     }
     if (u.includes('/locations.json')) return ok({ locations: [{ id: 555111 }] });
     if (u.endsWith('/webhooks.json')) return ok({ webhook: { id: 999 } });
@@ -226,6 +235,22 @@ async function runConfigured() {
     const rawDbPath = path.join(dataDir, 'tenants', acmeTenant.id, 'workshop.db');
     const rawBytes = fs.readFileSync(rawDbPath);
     assert(!rawBytes.includes('shpat_fake_token'), 'the raw access token never appears unencrypted anywhere in the tenant\'s own database file');
+    assert(!rawBytes.includes('shprt_fake_refresh'), 'the raw refresh token never appears unencrypted anywhere in the tenant\'s own database file either');
+
+    // ---- An access token close to its (short, ~1hr) expiry gets proactively refreshed before
+    // the next Shopify API call, rather than waiting to be rejected mid-request ----
+    const { withTenant: withTenantForRefreshCheck } = require('../tenancy/pool');
+    await withTenantForRefreshCheck(acmeTenant.id, async () => {
+      require('../db').prepare("UPDATE shopify_connection SET access_token_expires_at = ? WHERE id = 'default'").run(Date.now() + 60_000); // 1 min left, under the 5-min refresh margin
+    });
+    const earlyItemRes = await acme.post('/api/items', { name: 'Refresh Probe', price: 5, stock: 1 });
+    const refreshListRes = await acme.post(`/api/shopify/items/${earlyItemRes.data.id}/list`, {});
+    assert(refreshListRes.status === 200, `listing with a near-expired token still succeeds after a transparent refresh (got ${refreshListRes.status} ${JSON.stringify(refreshListRes.data)})`);
+    assert(fetchCalls.some((c) => c.url.includes('/admin/oauth/access_token') && c.body && c.body.grant_type === 'refresh_token'), 'a near-expired access token triggers a real refresh_token grant request before the product gets created');
+    const connAfterRefresh = await withTenantForRefreshCheck(acmeTenant.id, async () => require('../db').prepare("SELECT * FROM shopify_connection WHERE id = 'default'").get());
+    assert(connAfterRefresh.access_token_expires_at > Date.now() + 59 * 60 * 1000, 'the refreshed connection now has a fresh ~1hr expiry stored, not the old near-expired one');
+    const rawBytesAfterRefresh = fs.readFileSync(rawDbPath);
+    assert(!rawBytesAfterRefresh.includes('shpat_refreshed_1'), 'the refreshed access token is also stored encrypted, not in plaintext');
 
     // ---- A replayed (stale) state can't be used again — Shopify's state is meant to be single-
     // use, and ours expires/garbles on a second decode of the same signed value in a fresh
