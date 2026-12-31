@@ -65,6 +65,7 @@ async function main() {
 
   const metaGet = await call('GET', '/api/meta/version');
   assert(metaGet.status === 200 && metaGet.data.mode === 'single-tenant' && Array.isArray(metaGet.data.releaseNotes), 'GET /api/meta/version (the app footer\'s version number and "What\'s new" release notes) is mounted and working in single-tenant mode, not just multi-tenant');
+  assert(typeof metaGet.data.commit === 'string' && metaGet.data.commit.length === 40, 'GET /api/meta/version reports the running git commit hash (used by scripts/staging-reset-*.sh to find out what production is running)');
 
   const billingGet = await call('GET', '/api/billing/status');
   assert(billingGet.status === 404, '/api/billing is mounted (same mount points in both modes) but 404s itself in single-tenant mode — no platform subscription to pay for here');
