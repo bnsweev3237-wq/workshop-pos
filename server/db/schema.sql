@@ -544,3 +544,61 @@ CREATE TABLE IF NOT EXISTS custom_order_items (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_custom_order_items_order ON custom_order_items(order_id);
+
+-- Shopify Sync (premium add-on — see server/lib/shopifyBilling.js and the tenant_addons table
+-- in server/control/schema.sql) — the one Shopify store connected to this install, if any.
+-- Deliberately a single row (id always 'default'): one shop's Craftium maps to at most one
+-- connected Shopify store at a time, so there's no list to manage, just connect/reconnect.
+-- Scoped to inventory sync only (see server/lib/shopify.js and server/routes/shopify.js) —
+-- this never creates Reports-visible sales records for a Shopify order, only stock movements.
+CREATE TABLE IF NOT EXISTS shopify_connection (
+  id TEXT PRIMARY KEY DEFAULT 'default',
+  shop_domain TEXT NOT NULL,
+  -- AES-256-GCM encrypted at rest (server/lib/shopifyToken.js), keyed from the same per-install/
+  -- platform secret as session cookies (server/lib/secret.js) — a Shopify Admin API access
+  -- token is a bearer credential as sensitive as any other secret in this app, unlike e.g.
+  -- stripe_customer_id, which is just an identifier and so is stored in plain text elsewhere.
+  access_token_encrypted TEXT NOT NULL,
+  scope TEXT,
+  -- The shop's primary Shopify location id — inventory levels are set per-location on
+  -- Shopify's side, so every push needs this even though this app has no concept of multiple
+  -- locations itself. Fetched and stored once, right after connecting.
+  location_id TEXT,
+  connected_at INTEGER NOT NULL,
+  last_sync_error TEXT,
+  last_sync_at INTEGER
+);
+
+-- Maps a Craftium item (or one specific variant of it) to the Shopify product/variant it was
+-- listed as — the backbone every push/pull operation keys off of to know "update" vs. "create".
+-- variant_id NULL means the linked item has no variants of its own. No REFERENCES cascade on
+-- item_id/variant_id on purpose: server/routes/shopify.js removes (and unlists on Shopify) the
+-- matching row itself when an item/variant is deleted, rather than leaving an FK to silently
+-- cascade or block that delete.
+--
+-- The unique index below has the same NULL-handling caveat as discount_rules' own further up
+-- this file: SQLite never treats two NULLs as equal, so it can't actually stop two
+-- no-variant rows for the same item_id — server/routes/shopify.js's own listing logic is what
+-- actually prevents double-listing a no-variant item, same division of labor as discount_rules.
+CREATE TABLE IF NOT EXISTS shopify_item_links (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL REFERENCES items(id),
+  variant_id TEXT REFERENCES item_variants(id),
+  shopify_product_id TEXT NOT NULL,
+  shopify_variant_id TEXT NOT NULL,
+  last_pushed_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_shopify_item_links_item_variant ON shopify_item_links(item_id, variant_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_shopify_item_links_shopify_variant ON shopify_item_links(shopify_variant_id);
+
+-- Shopify delivers a webhook at-least-once, so the exact same order can arrive again (a retry
+-- after a slow/dropped response, or a genuine redelivery from the Shopify admin) — without this,
+-- server/routes/platformShopify.js's orders webhook would decrement stock a second time for the
+-- same sale. The id is the Shopify order's own id (globally unique per shop, which is all that
+-- matters since this table is per-tenant), inserted in the same transaction as the stock
+-- decrement itself so a crash between the two can never happen.
+CREATE TABLE IF NOT EXISTS shopify_processed_orders (
+  shopify_order_id TEXT PRIMARY KEY,
+  processed_at INTEGER NOT NULL
+);

@@ -100,5 +100,21 @@ CREATE TABLE IF NOT EXISTS platform_settings (
   value TEXT
 );
 
+-- Premium add-ons bought independently of a tenant's plan (server/lib/plans.js) — e.g. Shopify
+-- Sync. Each addon has its own separate Stripe subscription (server/lib/shopifyBilling.js and
+-- friends) rather than a second line item on the plan subscription from server/lib/billing.js,
+-- specifically so adding one never touches that file's existing plan-sync webhook policy.
+-- status mirrors the underlying Stripe subscription's own status string, same pattern as
+-- tenants.stripe_subscription_status above; 'inactive' until a checkout actually completes.
+CREATE TABLE IF NOT EXISTS tenant_addons (
+  tenant_id TEXT NOT NULL REFERENCES tenants(id),
+  addon_key TEXT NOT NULL,
+  stripe_subscription_id TEXT,
+  status TEXT NOT NULL DEFAULT 'inactive',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (tenant_id, addon_key)
+);
+
 -- better-sqlite3-session-store creates its own `sessions` table here on first use (see
 -- server/index.js) — nothing to declare for it up front.

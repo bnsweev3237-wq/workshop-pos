@@ -62,6 +62,11 @@ function createApp() {
   // nothing mounts at this path) in single-tenant mode too, so this one ordering decision never
   // has to be duplicated per mode.
   app.use('/api/platform/stripe-webhook', express.raw({ type: 'application/json' }));
+  // Same reasoning as the Stripe webhook just above, for Shopify's own orders webhook
+  // (server/routes/platformShopify.js) — its HMAC also covers the exact raw body. The mount
+  // path is a prefix match, so it also covers the tenant id Express appends after it
+  // (/webhooks/orders-create/:tenantId).
+  app.use('/api/platform/shopify/webhooks/orders-create', express.raw({ type: 'application/json' }));
   // Raised from Express's 100kb default so a branding logo upload (a data URL, capped at ~2MB
   // in server/routes/branding.js) fits in the request body.
   app.use(express.json({ limit: '3mb' }));
@@ -174,6 +179,7 @@ function createMultiTenantApp(app) {
   // not on the platform host themselves, so mounting them here unconditionally is safe.
   app.use('/api/platform', require('./routes/platform'));
   app.use('/api/platform/admin', require('./routes/platformAdmin'));
+  app.use('/api/platform/shopify', require('./routes/platformShopify'));
 
   // Every router below assumes a resolved tenant (an active AsyncLocalStorage context) — a
   // request that reached here on the platform host would otherwise fall through into one of
@@ -234,6 +240,7 @@ function mountTenantScopedRoutes(app) {
   app.use('/api/email-settings', require('./routes/email'));
   app.use('/api/license', require('./routes/license'));
   app.use('/api/billing', require('./routes/billing'));
+  app.use('/api/shopify', require('./routes/shopify'));
 }
 
 // Resolves once the server is actually listening, with the real port — callers (the CLI

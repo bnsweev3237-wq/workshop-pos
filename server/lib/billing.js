@@ -98,7 +98,11 @@ async function createCheckoutSession({ tenant, plan, successUrl, cancelUrl }) {
     line_items: [{ price: priceId, quantity: 1 }],
     success_url: successUrl,
     cancel_url: cancelUrl,
-    subscription_data: { metadata: { tenantId: tenant.id } },
+    // kind: 'plan' tags this as the one subscription server/lib/plans.js's tiers are purchased
+    // through, as opposed to an independent add-on subscription on the same customer (e.g.
+    // server/lib/shopifyBilling.js) — see applyWebhookEvent below, which uses this to ignore an
+    // add-on's own subscription events rather than misreading them as a plan change.
+    subscription_data: { metadata: { tenantId: tenant.id, kind: 'plan' } },
   });
   return { url: session.url };
 }
@@ -147,6 +151,14 @@ async function applyWebhookEvent(event) {
   const obj = event.data && event.data.object;
   if (!obj) return;
 
+  // A subscription's own metadata.kind says which subscription this is — this file only ever
+  // touches tenants.stripe_subscription_id/status for the 'plan' one. A subscription created
+  // before this field existed has no kind at all, so missing is treated as 'plan' too (every
+  // subscription used to only ever be the plan one); anything explicitly tagged otherwise (e.g.
+  // server/lib/shopifyBilling.js's own ADDON_KEY) is a different subscription on the same
+  // customer and is left for that file's own applyWebhookEvent to handle instead.
+  if (obj.metadata && obj.metadata.kind && obj.metadata.kind !== 'plan') return;
+
   if (event.type === 'customer.subscription.created' || event.type === 'customer.subscription.updated') {
     const tenant = controlDb.getTenantByStripeCustomerId(obj.customer);
     if (!tenant) { console.error(`Stripe webhook: no tenant for customer ${obj.customer}`); return; }
@@ -178,4 +190,8 @@ async function applyWebhookEvent(event) {
 module.exports = {
   isBillingConfigured, purchasablePlans, planForPriceId, createCheckoutSession, createPortalSession,
   constructWebhookEvent, applyWebhookEvent, BillingError,
+  // Exported so server/lib/shopifyBilling.js (a separate Stripe subscription on the same
+  // account/customer) can reuse the one lazily-constructed SDK instance and signature
+  // verification rather than standing up a second one against the same secret key.
+  stripeClient,
 };

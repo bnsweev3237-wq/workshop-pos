@@ -8,6 +8,7 @@ const rateLimit = require('express-rate-limit');
 const { provisionTenant, ProvisionError, assertSlugAvailable } = require('../tenancy/provision');
 const { baseDomain } = require('../tenancy/resolveTenant');
 const billing = require('../lib/billing');
+const shopifyBilling = require('../lib/shopifyBilling');
 
 const router = express.Router();
 
@@ -72,7 +73,12 @@ router.post('/stripe-webhook', async (req, res) => {
     return res.status(400).json({ error: 'bad_signature' });
   }
   try {
+    // Two independent subscriptions can live on one customer (the plan, and any add-on like
+    // Shopify Sync — server/lib/shopifyBilling.js) and both post events to this one endpoint;
+    // each applyWebhookEvent only acts on the kind of subscription it owns (see the metadata.kind
+    // check in both files) and silently ignores the other's events.
     await billing.applyWebhookEvent(event);
+    await shopifyBilling.applyWebhookEvent(event);
     res.json({ received: true });
   } catch (err) {
     console.error('Stripe webhook handling failed:', err);

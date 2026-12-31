@@ -219,6 +219,26 @@ function endActiveSupportSessionForTenant(tenantId) {
     .run(Date.now(), tenantId);
 }
 
+// ---- Premium add-ons (server/lib/shopifyBilling.js and friends) — one row per
+// tenant/addon_key, independent of the tenant's own plan subscription (server/lib/billing.js). ----
+function getTenantAddon(tenantId, addonKey) {
+  return getControlDb().prepare('SELECT * FROM tenant_addons WHERE tenant_id = ? AND addon_key = ?').get(tenantId, addonKey);
+}
+function getTenantAddonByStripeSubscriptionId(subscriptionId) {
+  return getControlDb().prepare('SELECT * FROM tenant_addons WHERE stripe_subscription_id = ?').get(subscriptionId);
+}
+// Upserts so the first checkout (no row yet) and every later webhook update (row already
+// exists) go through the same call — same ON CONFLICT pattern as setPlatformSetting above.
+function upsertTenantAddon(tenantId, addonKey, { stripeSubscriptionId, status }) {
+  const now = Date.now();
+  getControlDb().prepare(`
+    INSERT INTO tenant_addons (tenant_id, addon_key, stripe_subscription_id, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(tenant_id, addon_key) DO UPDATE SET
+      stripe_subscription_id = excluded.stripe_subscription_id, status = excluded.status, updated_at = excluded.updated_at
+  `).run(tenantId, addonKey, stripeSubscriptionId || null, status, now, now);
+}
+
 module.exports = {
   getControlDb, CONTROL_DB_PATH, newTenantId, getTenantBySlug, getTenantById, listTenants,
   insertTenant, updateTenantStatus, updateTenantPlan, deleteTenantRow, addAuditLog,
@@ -230,4 +250,5 @@ module.exports = {
   getPlatformUserByUsername, listPlatformUsers, deletePlatformUserRow,
   insertSupportSession, getSupportSession, markSupportSessionConsumed,
   getActiveSupportSessionForTenant, endActiveSupportSessionForTenant,
+  getTenantAddon, getTenantAddonByStripeSubscriptionId, upsertTenantAddon,
 };
