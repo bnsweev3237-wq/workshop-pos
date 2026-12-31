@@ -580,12 +580,19 @@ CREATE TABLE IF NOT EXISTS shopify_connection (
 -- this file: SQLite never treats two NULLs as equal, so it can't actually stop two
 -- no-variant rows for the same item_id — server/routes/shopify.js's own listing logic is what
 -- actually prevents double-listing a no-variant item, same division of labor as discount_rules.
+-- shopify_variant_id and shopify_inventory_item_id are two different Shopify ids for the same
+-- variant, not a typo'd duplicate — Shopify's inventory_levels/set.json endpoint (what
+-- server/lib/shopifyPush.js's own pushInventoryLevel calls to push stock) takes the inventory
+-- item id, never the variant id itself; the orders webhook's line items, on the other hand,
+-- only ever carry the variant id. Both are captured once, from the same product create/update
+-- response, when an item is listed.
 CREATE TABLE IF NOT EXISTS shopify_item_links (
   id TEXT PRIMARY KEY,
   item_id TEXT NOT NULL REFERENCES items(id),
   variant_id TEXT REFERENCES item_variants(id),
   shopify_product_id TEXT NOT NULL,
   shopify_variant_id TEXT NOT NULL,
+  shopify_inventory_item_id TEXT,
   last_pushed_at INTEGER,
   created_at INTEGER NOT NULL
 );

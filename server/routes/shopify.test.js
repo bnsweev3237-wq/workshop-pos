@@ -120,19 +120,35 @@ async function runConfigured() {
   // through this one stub instead, keyed just by which Shopify endpoint path was hit.
   const originalFetch = global.fetch;
   const fetchCalls = [];
+  let nextShopifyId = 100000;
+  const inventoryLevels = new Map(); // inventory_item_id -> available, for the push-listing assertions below
+  function ok(body) { return { ok: true, text: async () => JSON.stringify(body), json: async () => body }; }
   global.fetch = async (url, opts) => {
     const u = String(url);
-    fetchCalls.push({ url: u, opts });
+    const method = (opts && opts.method) || 'GET';
+    const body = opts && opts.body ? JSON.parse(opts.body) : null;
+    fetchCalls.push({ url: u, method, body });
     if (u.includes('/admin/oauth/access_token')) {
-      return { ok: true, text: async () => JSON.stringify({ access_token: 'shpat_fake_token', scope: 'read_products,write_products' }), json: async () => ({ access_token: 'shpat_fake_token', scope: 'read_products,write_products' }) };
+      return ok({ access_token: 'shpat_fake_token', scope: 'read_products,write_products' });
     }
-    if (u.includes('/admin/api/') && u.includes('/locations.json')) {
-      return { ok: true, text: async () => JSON.stringify({ locations: [{ id: 555111 }] }), json: async () => ({ locations: [{ id: 555111 }] }) };
+    if (u.includes('/locations.json')) return ok({ locations: [{ id: 555111 }] });
+    if (u.endsWith('/webhooks.json')) return ok({ webhook: { id: 999 } });
+    if (u.endsWith('/products.json') && method === 'POST') {
+      const productId = nextShopifyId++;
+      const variants = body.product.variants.map((v) => ({ ...v, id: nextShopifyId++, inventory_item_id: nextShopifyId++ }));
+      return ok({ product: { id: productId, variants } });
     }
-    if (u.includes('/admin/api/') && u.includes('/webhooks.json')) {
-      return { ok: true, text: async () => JSON.stringify({ webhook: { id: 999 } }), json: async () => ({ webhook: { id: 999 } }) };
+    if (/\/products\/\d+\.json$/.test(u) && method === 'PUT') {
+      const existingId = Number(u.match(/\/products\/(\d+)\.json$/)[1]);
+      const variants = body.product.variants.map((v) => ({ ...v, id: nextShopifyId++, inventory_item_id: nextShopifyId++ }));
+      return ok({ product: { id: existingId, variants } });
     }
-    throw new Error(`unexpected fetch in test: ${u}`);
+    if (/\/products\/\d+\.json$/.test(u) && method === 'DELETE') return ok({});
+    if (u.endsWith('/inventory_levels/set.json') && method === 'POST') {
+      inventoryLevels.set(body.inventory_item_id, body.available);
+      return ok({});
+    }
+    throw new Error(`unexpected fetch in test: ${method} ${u}`);
   };
 
   try {
@@ -260,6 +276,54 @@ async function runConfigured() {
       const item = await withTenant(acmeTenant.id, async () => require('../db').prepare('SELECT stock FROM items WHERE id = ?').get(itemId));
       assert(item.stock === 7, `redelivering the same order id again does not decrement stock a second time (got ${item.stock}, expected still 7)`);
     }
+
+    // ---- Push-listing: creating a plain (no-variant) item and listing it on Shopify ----
+    const mugRes = await acme.post('/api/items', { name: 'Wool Scarf', price: 35, stock: 4 });
+    const mugId = mugRes.data.id;
+
+    const itemsBeforeListing = await acme.get('/api/shopify/items');
+    const mugRow = itemsBeforeListing.data.find((it) => it.id === mugId);
+    assert(mugRow && mugRow.listed === false, 'GET /api/shopify/items reports an unlisted item as listed:false');
+
+    const listRes = await acme.post(`/api/shopify/items/${mugId}/list`, {});
+    assert(listRes.status === 200 && listRes.data.ok === true, `POST /items/:id/list succeeds (got ${listRes.status} ${JSON.stringify(listRes.data)})`);
+    assert(fetchCalls.some((c) => c.url.endsWith('/products.json') && c.method === 'POST'), 'listing a brand-new item creates a Shopify product (POST), not an update');
+
+    const link = await withTenant(acmeTenant.id, async () => require('../db').prepare('SELECT * FROM shopify_item_links WHERE item_id = ?').get(mugId));
+    assert(!!link && !!link.shopify_inventory_item_id, 'listing stores the link with a real shopify_inventory_item_id, not just a variant id');
+    assert(inventoryLevels.get(Number(link.shopify_inventory_item_id)) === 4, `listing also pushes the item's current stock (4) as the initial inventory level (got ${inventoryLevels.get(Number(link.shopify_inventory_item_id))})`);
+
+    const itemsAfterListing = await acme.get('/api/shopify/items');
+    assert(itemsAfterListing.data.find((it) => it.id === mugId).listed === true, 'GET /api/shopify/items now reports the item as listed:true');
+
+    // ---- Relisting the same item updates the existing Shopify product instead of creating a
+    // second one, and re-pushes the now-changed stock ----
+    await withTenant(acmeTenant.id, async () => require('../db').prepare('UPDATE items SET stock = 1 WHERE id = ?').run(mugId));
+    const relistRes = await acme.post(`/api/shopify/items/${mugId}/list`, {});
+    assert(relistRes.status === 200, 'relisting the same item succeeds');
+    assert(fetchCalls.filter((c) => /\/products\/\d+\.json$/.test(c.url) && c.method === 'PUT').length === 1, 'relisting the same item updates (PUT) the existing Shopify product rather than creating a new one');
+    // The PUT mock mints a fresh variant/inventory_item_id each call (same as a real Shopify
+    // product update response would, since variants aren't guaranteed to keep the same id) — so
+    // re-reading the link row is what proves the new id was actually captured and used.
+    const linkAfterRelist = await withTenant(acmeTenant.id, async () => require('../db').prepare('SELECT * FROM shopify_item_links WHERE item_id = ?').get(mugId));
+    assert(inventoryLevels.get(Number(linkAfterRelist.shopify_inventory_item_id)) === 1, `relisting re-pushes the updated stock (1) for the item's current inventory_item_id (got ${inventoryLevels.get(Number(linkAfterRelist.shopify_inventory_item_id))})`);
+
+    // ---- The periodic reconciliation sweep (server/lib/shopifySyncJob.js) re-pushes current
+    // stock for every linked item without needing another explicit /list call ----
+    await withTenant(acmeTenant.id, async () => require('../db').prepare('UPDATE items SET stock = 9 WHERE id = ?').run(mugId));
+    const { runShopifyInventorySyncForAllTenants } = require('../tenancy/scheduler');
+    await runShopifyInventorySyncForAllTenants({ concurrency: 1, maxJitterMs: 0 });
+    assert(inventoryLevels.get(Number(linkAfterRelist.shopify_inventory_item_id)) === 9, `the periodic sync job pushes the latest stock (9) with no explicit list/relist call (got ${inventoryLevels.get(Number(linkAfterRelist.shopify_inventory_item_id))})`);
+
+    // ---- Unlisting deletes the Shopify product and clears the local link ----
+    const unlistRes = await acme.post(`/api/shopify/items/${mugId}/unlist`, {});
+    assert(unlistRes.status === 200, 'POST /items/:id/unlist succeeds');
+    assert(fetchCalls.some((c) => /\/products\/\d+\.json$/.test(c.url) && c.method === 'DELETE'), 'unlisting deletes the product on the Shopify side');
+    const linkAfterUnlist = await withTenant(acmeTenant.id, async () => require('../db').prepare('SELECT * FROM shopify_item_links WHERE item_id = ?').get(mugId));
+    assert(!linkAfterUnlist, 'unlisting clears the local link row');
+
+    // ---- /api/shopify/items and the list/unlist routes all refuse once there's no connection ----
+    // (covered implicitly below once disconnect runs — see the router.use gate in shopify.js)
 
     // ---- Disconnecting clears the connection ----
     const disconnectRes = await acme.post('/api/shopify/disconnect', {});

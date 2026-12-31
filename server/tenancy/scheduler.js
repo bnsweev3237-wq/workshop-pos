@@ -9,6 +9,7 @@ const pool = require('./pool');
 const { runBackup } = require('../lib/backup');
 const { checkLowStockAndEmail } = require('../lib/lowStockAlert');
 const { runTrialLifecycleSweep } = require('./trialLifecycle');
+const { syncShopifyInventoryForCurrentTenant } = require('../lib/shopifySyncJob');
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
@@ -42,6 +43,10 @@ async function runLowStockForAllTenants(opts) {
   return forEachActiveTenant(() => checkLowStockAndEmail(), opts);
 }
 
+function runShopifyInventorySyncForAllTenants(opts) {
+  return forEachActiveTenant((tenant) => syncShopifyInventoryForCurrentTenant(tenant), opts);
+}
+
 // Same pattern as the single-tenant schedulers in lib/backup.js / lib/lowStockAlert.js, just
 // looped across tenants. No license-check scheduler here — multi-tenant mode has nothing to
 // phone home for (see server/lib/license.js).
@@ -61,6 +66,15 @@ function scheduleMultiTenantJobs() {
     runTrialLifecycleSweep().catch((err) => console.error('Scheduled trial lifecycle sweep error:', err));
     setInterval(() => runTrialLifecycleSweep().catch((err) => console.error('Scheduled trial lifecycle sweep error:', err)), DAY_MS);
   }, 8 * 60 * 1000);
+  // Much more frequent than the jobs above — see server/lib/shopifySyncJob.js's own comment
+  // for why this is a periodic sweep rather than pushed on every stock change. Every tenant is
+  // checked every run; isShopifySyncActive()/the shopify_connection lookup inside it make a
+  // tenant with no Shopify Sync add-on (the overwhelming majority) an immediate, cheap no-op.
+  const SHOPIFY_SYNC_INTERVAL_MS = Number(process.env.CRAFTIUM_SHOPIFY_SYNC_INTERVAL_MS) || 5 * 60 * 1000;
+  setTimeout(function fireShopifySync() {
+    runShopifyInventorySyncForAllTenants().catch((err) => console.error('Scheduled Shopify inventory sync error:', err));
+    setInterval(() => runShopifyInventorySyncForAllTenants().catch((err) => console.error('Scheduled Shopify inventory sync error:', err)), SHOPIFY_SYNC_INTERVAL_MS);
+  }, 60 * 1000);
 }
 
-module.exports = { forEachActiveTenant, runBackupsForAllTenants, runLowStockForAllTenants, scheduleMultiTenantJobs };
+module.exports = { forEachActiveTenant, runBackupsForAllTenants, runLowStockForAllTenants, runShopifyInventorySyncForAllTenants, scheduleMultiTenantJobs };
