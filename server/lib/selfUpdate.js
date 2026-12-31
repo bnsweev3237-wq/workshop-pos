@@ -6,7 +6,14 @@ const execFileAsync = promisify(execFile);
 
 const REPO_ROOT = path.join(__dirname, '..', '..');
 const REMOTE = 'origin';
-const BRANCH = 'master';
+// Which branch this install self-updates from. Defaults to 'master' — every existing deploy
+// (every self-hosted/desktop install, and production itself) is completely unaffected unless
+// this is set. Set CRAFTIUM_UPDATE_BRANCH to something else (e.g. 'staging') on an install that
+// should preview work before it's merged to master — staging's own "check for updates"/"apply"
+// then only ever sees what's explicitly pushed to that branch, never anything still sitting on
+// an in-progress feature branch, and production's own check stays scoped to master regardless
+// of what staging is currently previewing.
+const BRANCH = process.env.CRAFTIUM_UPDATE_BRANCH || 'master';
 // Never let these be influenced by request input — there's no scenario where this app should
 // run git/npm against anything other than its own known checkout and branch.
 const GIT_OPTS = { cwd: REPO_ROOT, timeout: 60_000 };

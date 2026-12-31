@@ -1,10 +1,10 @@
 // Standalone test (same pattern as server/lib/license.test.js — no test framework in this
-// repo) for the pm2-sibling-restart addition to applyUpdate() (CRAFTIUM_PM2_SIBLINGS). The
-// actual git pull / npm install / pm2 restart behavior isn't exercised here — this only proves
-// restartSiblingProcesses() is genuinely best-effort: a sibling that can't actually be
-// restarted (no real pm2 process by that name, pm2 itself maybe not even installed in this
-// test environment) is swallowed, never thrown, so one bad/typo'd sibling name can never take
-// down an otherwise-successful update.
+// repo) for the pm2-sibling-restart addition to applyUpdate() (CRAFTIUM_PM2_SIBLINGS), and for
+// CRAFTIUM_UPDATE_BRANCH actually being the branch checkForUpdate() fetches against. The latter
+// is exercised for real against this checkout's own real git remote (this file runs inside a
+// real clone of the project either way) rather than mocked, since BRANCH itself isn't exported
+// for a unit test to inspect directly — a nonexistent branch name failing, and the real default
+// 'master' succeeding, is what actually proves the env var reaches the git command.
 // Run with: node server/lib/selfUpdate.test.js
 
 let failures = 0;
@@ -30,6 +30,21 @@ async function main() {
   assert(threw === false, 'a sibling that fails to restart (unknown name / no pm2 binary) is swallowed, not thrown — never fails the update');
 
   delete process.env.CRAFTIUM_PM2_SIBLINGS;
+
+  // ---- CRAFTIUM_UPDATE_BRANCH ----
+  delete process.env.CRAFTIUM_UPDATE_BRANCH;
+  delete require.cache[require.resolve('./selfUpdate')];
+  const { checkForUpdate: checkDefault } = require('./selfUpdate');
+  const defaultResult = await checkDefault();
+  assert(defaultResult.available !== undefined, 'with no CRAFTIUM_UPDATE_BRANCH set, checkForUpdate() still runs cleanly against the real default (master)');
+
+  process.env.CRAFTIUM_UPDATE_BRANCH = 'this-branch-definitely-does-not-exist-anywhere';
+  delete require.cache[require.resolve('./selfUpdate')];
+  const { checkForUpdate: checkBogus } = require('./selfUpdate');
+  let bogusThrew = false;
+  try { await checkBogus(); } catch { bogusThrew = true; }
+  assert(bogusThrew, 'CRAFTIUM_UPDATE_BRANCH actually reaches the git fetch — a nonexistent branch name fails instead of silently falling back to master');
+  delete process.env.CRAFTIUM_UPDATE_BRANCH;
 }
 
 main().then(() => {
