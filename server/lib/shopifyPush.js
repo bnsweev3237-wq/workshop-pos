@@ -92,10 +92,15 @@ async function listItem(itemId) {
   if (!found) throw new ShopifyPushError('item_not_found', 'That item no longer exists.');
   const { item, variants } = found;
 
+  // inventory_management: 'shopify' is required for Shopify to treat this variant as tracked at
+  // all — without it a variant defaults to untracked ("Inventory not tracked" in the Shopify
+  // admin), and a later POST /inventory_levels/set.json against it is a silent no-op. deny means
+  // Shopify itself blocks a sale once stock hits 0, instead of letting it oversell and relying
+  // only on this app's own periodic/webhook sync to catch up.
   const hasVariants = variants.length > 0;
   const shopifyVariants = hasVariants
-    ? variants.map((v) => ({ option1: variantLabel(JSON.parse(v.values_json || '[]')) || 'Default', price: priceOf(item, v), sku: v.item_no }))
-    : [{ price: priceOf(item, null), sku: item.item_no }];
+    ? variants.map((v) => ({ option1: variantLabel(JSON.parse(v.values_json || '[]')) || 'Default', price: priceOf(item, v), sku: v.item_no, inventory_management: 'shopify', inventory_policy: 'deny' }))
+    : [{ price: priceOf(item, null), sku: item.item_no, inventory_management: 'shopify', inventory_policy: 'deny' }];
 
   const existingLinks = existingLinksFor(itemId);
   const existingProductId = existingLinks[0] ? existingLinks[0].shopify_product_id : null;

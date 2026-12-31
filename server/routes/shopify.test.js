@@ -313,6 +313,8 @@ async function runConfigured() {
     const listRes = await acme.post(`/api/shopify/items/${mugId}/list`, {});
     assert(listRes.status === 200 && listRes.data.ok === true, `POST /items/:id/list succeeds (got ${listRes.status} ${JSON.stringify(listRes.data)})`);
     assert(fetchCalls.some((c) => c.url.endsWith('/products.json') && c.method === 'POST'), 'listing a brand-new item creates a Shopify product (POST), not an update');
+    const createCall = fetchCalls.find((c) => c.url.endsWith('/products.json') && c.method === 'POST');
+    assert(createCall.body.product.variants.every((v) => v.inventory_management === 'shopify'), 'every variant is created with inventory_management: "shopify" — otherwise Shopify treats it as untracked and inventory pushes silently no-op');
 
     const link = await withTenant(acmeTenant.id, async () => require('../db').prepare('SELECT * FROM shopify_item_links WHERE item_id = ?').get(mugId));
     assert(!!link && !!link.shopify_inventory_item_id, 'listing stores the link with a real shopify_inventory_item_id, not just a variant id');
