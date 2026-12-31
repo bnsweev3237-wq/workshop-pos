@@ -16,8 +16,10 @@ const API_VERSION = '2024-10';
 
 // Deliberately narrow — only what inventory sync actually needs. write_orders is NOT requested:
 // this integration never creates/modifies a Shopify order, only reads them (read_orders) to
-// learn what sold.
-const SCOPES = 'read_products,write_products,read_inventory,write_inventory,read_orders';
+// learn what sold. read_locations is required separately from read_inventory — Shopify gates
+// GET /locations.json on it specifically (getPrimaryLocationId below), caught live when a real
+// connect attempt 403'd with "This action requires merchant approval for read_locations scope."
+const SCOPES = 'read_products,write_products,read_inventory,write_inventory,read_orders,read_locations';
 
 function isShopifyAppConfigured() {
   return !!CLIENT_ID && !!CLIENT_SECRET;

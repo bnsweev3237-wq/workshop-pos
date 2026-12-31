@@ -129,6 +129,12 @@ function migrate(db) {
   // server/routes/consignment.js).
   ensureColumn('custom_order_items', 'variant_id', 'TEXT');
   ensureColumn('consignment_items', 'variant_id', 'TEXT');
+  // Shopify moved to expiring offline access tokens after some installs had already connected
+  // under the old schema (shopify_connection existed without these columns) — see
+  // server/lib/shopify.js's refreshAccessToken and server/lib/shopifyPush.js's getConnection.
+  ensureColumn('shopify_connection', 'refresh_token_encrypted', 'TEXT');
+  ensureColumn('shopify_connection', 'access_token_expires_at', 'INTEGER');
+  ensureColumn('shopify_connection', 'refresh_token_expires_at', 'INTEGER');
 
   // CREATE TABLE IF NOT EXISTS never adds an index to an existing table, so this needs its own
   // unconditional (idempotent) statement to reach installs that already had a sales table before
